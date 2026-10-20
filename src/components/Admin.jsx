@@ -6,7 +6,7 @@ import { db } from '../firebase'
 import { DOMAINS, OWNER_EMAIL } from '../config'
 import { todayStr, fmtTime, fmtDateTime } from '../lib/dates'
 import { getPosition, metersPerDegLng } from '../lib/geo'
-import { buildAttendanceCsv, saveFile } from '../lib/exportAttendance'
+import { queueAttendanceSync, syncAttendanceSheet } from '../lib/attendanceSheet'
 
 export default function Admin({ me }) {
   const [users, setUsers] = useState([])
@@ -22,7 +22,7 @@ export default function Admin({ me }) {
     <>
       {error && <p className="error">{error}</p>}
       <AttendancePanel me={me} users={users} />
-      <ExportPanel users={users} />
+      <SheetPanel />
       <MembersPanel me={me} users={users} />
       <LocationPanel me={me} />
     </>
@@ -64,6 +64,7 @@ function AttendancePanel({ me, users }) {
         manual: true,
         markedByName: me.name,
       })
+      queueAttendanceSync(date)
     } catch (err) {
       setError(err.message)
     }
@@ -73,6 +74,7 @@ function AttendancePanel({ me, users }) {
     if (!confirm(`Remove ${u.name}'s attendance for ${date}?`)) return
     try {
       await deleteDoc(doc(db, 'attendance', `${date}_${u.uid}`))
+      queueAttendanceSync(date)
     } catch (err) {
       setError(err.message)
     }
@@ -123,23 +125,28 @@ function AttendancePanel({ me, users }) {
   )
 }
 
-function ExportPanel({ users }) {
-  const today = todayStr()
-  const [from, setFrom] = useState(`${today.slice(0, 8)}01`)
-  const [to, setTo] = useState(today)
+function SheetPanel() {
+  const [sheet, setSheet] = useState(undefined)
+  const [month, setMonth] = useState(todayStr().slice(0, 7))
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
 
-  async function download() {
-    if (from > to) { setMessage('"From" must be before "To".'); return }
+  useEffect(() => onSnapshot(
+    doc(db, 'config', 'attendanceSheet'),
+    (snap) => setSheet(snap.exists() ? snap.data() : null),
+    () => setSheet(null),
+  ), [])
+
+  async function sync() {
     setBusy(true)
     setMessage('')
     try {
-      const { csv, days } = await buildAttendanceCsv(users, from, to)
-      await saveFile(csv, `TUR-attendance_${from}_to_${to}.csv`)
-      setMessage(days ? '' : 'No attendance in that period (the file only has names).')
+      const r = await syncAttendanceSheet(month)
+      setMessage(`Updated tab "${r.tab}": ${r.members} members, ${r.days} workshop days.`)
     } catch (err) {
-      setMessage(err.message)
+      setMessage(/501/.test(err.message)
+        ? 'The Google Sheet is not connected yet (SHEET_ID missing on the worker).'
+        : err.message)
     } finally {
       setBusy(false)
     }
@@ -147,21 +154,22 @@ function ExportPanel({ users }) {
 
   return (
     <section className="card">
-      <div className="card-title"><span>Download attendance</span></div>
-      <div className="date-range">
-        <label className="field"><span>From</span>
-          <input type="date" value={from} max={today} onChange={(e) => e.target.value && setFrom(e.target.value)} />
-        </label>
-        <label className="field"><span>To</span>
-          <input type="date" value={to} max={today} onChange={(e) => e.target.value && setTo(e.target.value)} />
-        </label>
+      <div className="card-title"><span>Attendance sheet</span></div>
+      {sheet ? (
+        <p className="muted small">
+          Updates automatically on every check-in. Last update {fmtDateTime(sheet.syncedAt)}.
+        </p>
+      ) : (
+        <p className="muted small">Not synced yet. Tap Sync now once the sheet is connected.</p>
+      )}
+      {sheet?.url && (
+        <a className="btn btn-primary" href={sheet.url} target="_blank" rel="noreferrer">📊 Open Google Sheet</a>
+      )}
+      <div className="sync-row">
+        <input type="month" value={month} max={todayStr().slice(0, 7)} onChange={(e) => e.target.value && setMonth(e.target.value)} aria-label="Month" />
+        <button className="btn" onClick={sync} disabled={busy}>{busy ? 'Syncing…' : '↻ Sync now'}</button>
       </div>
-      <button className="btn btn-primary" onClick={download} disabled={busy || users.length === 0}>
-        {busy ? 'Preparing…' : '⬇ Download (Excel / Sheets)'}
-      </button>
-      <p className="muted tiny">
-        One row per member, one column per workshop day, P = present, with totals and %.
-      </p>
+      <p className="muted tiny">One tab per month: a row per member, a column per workshop day, P = present.</p>
       {message && <p className="note">{message}</p>}
     </section>
   )

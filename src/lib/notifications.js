@@ -22,8 +22,8 @@ export async function notificationState() {
   return Notification.permission
 }
 
-async function callWorker(path, body) {
-  if (!WORKER_URL) throw new Error('Notifications are not set up yet (missing worker URL).')
+export async function callWorker(path, body) {
+  if (!WORKER_URL) throw new Error('The app server is not set up yet (missing worker URL).')
   const idToken = await auth.currentUser.getIdToken()
   const res = await fetch(`${WORKER_URL}${path}`, {
     method: 'POST',

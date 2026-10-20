@@ -2,13 +2,16 @@
 //
 //  POST /subscribe  { token }   subscribe a device to workshop notifications
 //  POST /notify                  tell everyone the current workshop status
-//  daily cron                    delete old workshop log entries + completed tasks
+//  POST /sync-attendance { month? }  rebuild that month's tab in the attendance Google Sheet
+//  daily cron                    delete old workshop log entries + completed tasks, re-sync the sheet
 //
 // Secrets / vars (see wrangler.toml):
 //  SERVICE_ACCOUNT   Firebase service-account JSON (secret, set with `wrangler secret put`)
 //  PROJECT_ID        Firebase project id
 //  ALLOWED_ORIGINS   comma-separated origins allowed to call this worker
 //  APP_URL           link opened when a notification is tapped
+//  OWNER_EMAIL       the app owner (always an admin)
+//  SHEET_ID          Google Sheet id for attendance (secret); the sheet is shared with the service account
 
 const TOPIC = 'workshop'
 const LOG_RETENTION_DAYS = 30
@@ -27,6 +30,7 @@ export default {
       const user = await verifyIdToken(request, env)
       if (url.pathname === '/subscribe') return json(await subscribe(request, env, user), 200, cors)
       if (url.pathname === '/notify') return json(await notify(env, user), 200, cors)
+      if (url.pathname === '/sync-attendance') return json(await syncAttendance(request, env, user), 200, cors)
       return json({ error: 'not found' }, 404, cors)
     } catch (err) {
       const status = err.status || 500
@@ -37,6 +41,15 @@ export default {
 
   async scheduled(_event, env, ctx) {
     ctx.waitUntil(cleanup(env))
+    if (env.SHEET_ID) {
+      const now = new Date()
+      const months = [monthOf(now)]
+      // Early in the month, also finalise last month's tab.
+      if (now.getUTCDate() <= 2) months.push(monthOf(new Date(now.getTime() - 3 * 86400000)))
+      ctx.waitUntil((async () => {
+        for (const m of months) await writeAttendanceTab(env, m)
+      })().catch((err) => console.error('sheet sync failed', err)))
+    }
   },
 }
 
@@ -97,6 +110,93 @@ async function notify(env, user) {
   // Remember which change we announced so retries don't double-notify.
   await firestorePatch(env, 'workshop/status', { notifiedFor: { stringValue: status.updatedAt } })
   return { ok: true }
+}
+
+async function syncAttendance(request, env, user) {
+  if (!env.SHEET_ID) throw httpError(501, 'attendance sheet not configured')
+  const profile = await firestoreGet(env, `users/${user.uid}`)
+  if (!profile) throw httpError(403, 'not a member')
+
+  const body = await request.json().catch(() => ({}))
+  const month = typeof body.month === 'string' && /^\d{4}-\d{2}$/.test(body.month) ? body.month : monthOf(new Date())
+  const result = await writeAttendanceTab(env, month)
+
+  const isAdmin = profile.isAdmin === true || user.email === env.OWNER_EMAIL
+  return isAdmin ? result : { ok: true }
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const DOMAIN_ORDER = ['Powertrain', 'Suspension', 'Steering', 'Frames', 'Brakes']
+
+function monthOf(d) {
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`
+}
+
+// Rewrites one month's tab: a row per member, a column per workshop day, "P" = present.
+async function writeAttendanceTab(env, month) {
+  const [y, m] = month.split('-').map(Number)
+  const tab = `${MONTHS[m - 1]} ${y}`
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate()
+
+  const users = (await firestoreList(env, 'users'))
+    .sort((a, b) => DOMAIN_ORDER.indexOf(a.domain) - DOMAIN_ORDER.indexOf(b.domain)
+      || String(a.name).localeCompare(String(b.name)))
+  const records = await firestoreQueryFields(env, 'attendance', 'date', `${month}-01`, `${month}-${lastDay}`, ['uid', 'date'])
+
+  const present = new Set(records.map((r) => `${r.date}_${r.uid}`))
+  const days = [...new Set(records.map((r) => r.date))].sort()
+
+  const rows = [
+    [`TUR Pitlane attendance: ${tab}`, `${days.length} workshop days`, `Updated ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC`],
+    ['Name', 'Domain', 'Days present', '%', ...days.map((d) => `${d.slice(8)} ${MONTHS[m - 1]}`)],
+  ]
+  for (const u of users) {
+    const marks = days.map((d) => (present.has(`${d}_${u.id}`) ? 'P' : ''))
+    const count = marks.filter(Boolean).length
+    rows.push([u.name, u.domain, count, days.length ? `${Math.round((count / days.length) * 100)}%` : '0%', ...marks])
+  }
+  rows.push(['Present that day', '', '', '', ...days.map((d) => users.filter((u) => present.has(`${d}_${u.id}`)).length)])
+
+  // Pad with blanks so leftovers from a previous, larger write are wiped in the same request.
+  const width = 4 + 31
+  const height = rows.length + 25
+  const grid = Array.from({ length: height }, (_, i) =>
+    Array.from({ length: width }, (_, j) => (rows[i] && rows[i][j] !== undefined ? rows[i][j] : '')))
+
+  await sheetsWrite(env, tab, grid)
+  await firestorePatch(env, 'config/attendanceSheet', {
+    url: { stringValue: `https://docs.google.com/spreadsheets/d/${env.SHEET_ID}/edit` },
+    syncedAt: { timestampValue: new Date().toISOString() },
+    month: { stringValue: month },
+  })
+  return { ok: true, tab, days: days.length, members: users.length }
+}
+
+// ---------------------------------------------------------------- Google Sheets
+
+async function sheetsWrite(env, tab, values) {
+  const base = `https://sheets.googleapis.com/v4/spreadsheets/${env.SHEET_ID}`
+  const range = encodeURIComponent(`'${tab}'!A1`)
+  const token = await accessToken(env)
+  const put = () => fetch(`${base}/values/${range}?valueInputOption=RAW`, {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ values }),
+  })
+  let res = await put()
+  if (res.status === 400 && /parse range/i.test(await res.clone().text())) {
+    // First write for this month: create the tab with the header rows and name column frozen.
+    const add = await fetch(`${base}:batchUpdate`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        requests: [{ addSheet: { properties: { title: tab, index: 0, gridProperties: { frozenRowCount: 2, frozenColumnCount: 1 } } } }],
+      }),
+    })
+    if (!add.ok) throw new Error(`sheet add tab failed: ${add.status} ${await add.text()}`)
+    res = await put()
+  }
+  if (!res.ok) throw new Error(`sheet write failed: ${res.status} ${await res.text()}`)
 }
 
 async function cleanup(env) {
@@ -168,6 +268,7 @@ async function accessToken(env) {
       'https://www.googleapis.com/auth/datastore',
       'https://www.googleapis.com/auth/firebase.messaging',
       'https://www.googleapis.com/auth/cloud-platform',
+      'https://www.googleapis.com/auth/spreadsheets',
     ].join(' '),
     aud: 'https://oauth2.googleapis.com/token',
     iat: now,
@@ -231,6 +332,40 @@ async function firestoreQueryNames(env, collection, field, beforeIso) {
   })
   if (!res.ok) throw new Error(`firestore query ${collection}: ${res.status} ${await res.text()}`)
   return (await res.json()).filter((r) => r.document).map((r) => r.document.name)
+}
+
+// All docs in a collection, as plain objects with an `id`.
+async function firestoreList(env, collection) {
+  const out = []
+  let pageToken = ''
+  do {
+    const res = await fetch(`${docsBase(env)}/${collection}?pageSize=300${pageToken ? `&pageToken=${pageToken}` : ''}`, {
+      headers: { Authorization: `Bearer ${await accessToken(env)}` },
+    })
+    if (!res.ok) throw new Error(`firestore list ${collection}: ${res.status} ${await res.text()}`)
+    const data = await res.json()
+    for (const d of data.documents || []) out.push({ id: d.name.split('/').pop(), ...fromFields(d.fields || {}) })
+    pageToken = data.nextPageToken ? encodeURIComponent(data.nextPageToken) : ''
+  } while (pageToken)
+  return out
+}
+
+// Docs where from <= field <= to (string field), returning only the given fields.
+async function firestoreQueryFields(env, collection, field, from, to, fields) {
+  const range = (op, v) => ({ fieldFilter: { field: { fieldPath: field }, op, value: { stringValue: v } } })
+  const res = await fetch(`${docsBase(env)}:runQuery`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${await accessToken(env)}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      structuredQuery: {
+        from: [{ collectionId: collection }],
+        where: { compositeFilter: { op: 'AND', filters: [range('GREATER_THAN_OR_EQUAL', from), range('LESS_THAN_OR_EQUAL', to)] } },
+        select: { fields: fields.map((f) => ({ fieldPath: f })) },
+      },
+    }),
+  })
+  if (!res.ok) throw new Error(`firestore query ${collection}: ${res.status} ${await res.text()}`)
+  return (await res.json()).filter((r) => r.document).map((r) => fromFields(r.document.fields || {}))
 }
 
 async function firestoreDeleteAll(env, names) {

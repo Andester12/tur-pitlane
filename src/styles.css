@@ -242,5 +242,6 @@ button, input, select { font: inherit; color: inherit; }
 .perm-list li { display: flex; gap: 12px; align-items: flex-start; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; }
 .perm-icon { font-size: 24px; line-height: 1; }
 .perm-result { font-size: 13px; font-weight: 600; margin-top: 4px; }
-.date-range { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.date-range input { width: 100%; }
+.sync-row { display: flex; gap: 8px; }
+.sync-row input { flex: 1; min-width: 0; border: 1px solid var(--line); background: var(--bg); padding: 10px 12px; border-radius: 12px; font-size: 16px; }
+a.btn { text-align: center; text-decoration: none; }

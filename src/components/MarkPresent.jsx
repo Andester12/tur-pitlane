@@ -3,6 +3,7 @@ import { doc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore'
 import { db } from '../firebase'
 import { todayStr, fmtTime } from '../lib/dates'
 import { distanceMeters, getPosition } from '../lib/geo'
+import { queueAttendanceSync } from '../lib/attendanceSheet'
 
 // GPS readings worse than this (in metres) are treated as unreliable.
 const MAX_ACCURACY = 150
@@ -60,6 +61,7 @@ export default function MarkPresent({ me }) {
         manual: false,
         markedByName: null,
       })
+      queueAttendanceSync(today)
       setMessage('')
     } catch (err) {
       setMessage(err.code === 'permission-denied'

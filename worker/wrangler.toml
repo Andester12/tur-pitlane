@@ -9,7 +9,9 @@ compatibility_date = "2026-10-01"
 PROJECT_ID = "tur-pitlane"
 ALLOWED_ORIGINS = "https://tur-pitlane.web.app,https://tur-pitlane.firebaseapp.com,http://localhost:5173"
 APP_URL = "https://tur-pitlane.web.app/"
+OWNER_EMAIL = "owner@example.com"
+# SHEET_ID is a secret: npx wrangler secret put SHEET_ID
 
-# Daily cleanup at 03:00 UTC: workshop log > 30 days, completed tasks > 7 days.
+# Daily at 03:00 UTC: cleanup (workshop log > 30 days, completed tasks > 7 days) + attendance sheet re-sync.
 [triggers]
 crons = ["0 3 * * *"]

@@ -130,6 +130,11 @@ service cloud.firestore {
         && request.resource.data.updatedAt == request.time;
     }
 
+    // Written only by the Worker (service account): link + last sync time of the attendance Google Sheet.
+    match /config/attendanceSheet {
+      allow read: if isAdmin();
+    }
+
     // ---------- attendance ----------
     // Doc id: "<YYYY-MM-DD>_<uid>" so each person can only be present once per day.
     // { uid, name, domain, date, at, lat, lng, accuracy, manual, markedByName }

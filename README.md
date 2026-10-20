@@ -75,6 +75,18 @@ Run these from this folder in a terminal.
    - Go to **Profile** and tap **Turn on notifications**.
 8. Share `https://tur-pitlane.web.app` with the team.
 
+## Attendance Google Sheet
+
+The Worker writes attendance into a Google Sheet: one tab per month, a row per member and a column per workshop day.
+It updates on every check-in or admin edit, plus once a day. Admins can also use **Admin → Attendance sheet → Sync now**.
+
+One-time setup:
+1. Create a Google Sheet. Its ID is the part of the URL between `/d/` and `/edit`.
+2. Share it with the service account email (Firebase console → Project settings → Service accounts,
+   e.g. `firebase-adminsdk-xxxxx@tur-pitlane.iam.gserviceaccount.com`) as **Editor**.
+3. Enable the Google Sheets API: https://console.cloud.google.com/apis/library/sheets.googleapis.com?project=tur-pitlane
+4. In `worker/`, run `npx wrangler secret put SHEET_ID` (paste the ID), then `npx wrangler deploy`.
+
 ## Updating later
 
 - App changes: `npm run deploy`
