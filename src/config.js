@@ -19,3 +19,6 @@ export const WORKER_URL = (import.meta.env.VITE_WORKER_URL || '').replace(/\/$/,
 export const OWNER_EMAIL = 'owner@example.com'
 
 export const DOMAINS = ['Powertrain', 'Suspension', 'Steering', 'Frames', 'Brakes']
+
+// Checklist tasks can also be for every domain. Must match tasks rules in firestore.rules.
+export const ALL_DOMAINS = 'All domains'

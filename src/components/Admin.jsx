@@ -6,6 +6,7 @@ import { db } from '../firebase'
 import { DOMAINS, OWNER_EMAIL } from '../config'
 import { todayStr, fmtTime, fmtDateTime } from '../lib/dates'
 import { getPosition, metersPerDegLng } from '../lib/geo'
+import { buildAttendanceCsv, saveFile } from '../lib/exportAttendance'
 
 export default function Admin({ me }) {
   const [users, setUsers] = useState([])
@@ -21,6 +22,7 @@ export default function Admin({ me }) {
     <>
       {error && <p className="error">{error}</p>}
       <AttendancePanel me={me} users={users} />
+      <ExportPanel users={users} />
       <MembersPanel me={me} users={users} />
       <LocationPanel me={me} />
     </>
@@ -117,6 +119,50 @@ function AttendancePanel({ me, users }) {
           </div>
         )
       })}
+    </section>
+  )
+}
+
+function ExportPanel({ users }) {
+  const today = todayStr()
+  const [from, setFrom] = useState(`${today.slice(0, 8)}01`)
+  const [to, setTo] = useState(today)
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+
+  async function download() {
+    if (from > to) { setMessage('"From" must be before "To".'); return }
+    setBusy(true)
+    setMessage('')
+    try {
+      const { csv, days } = await buildAttendanceCsv(users, from, to)
+      await saveFile(csv, `TUR-attendance_${from}_to_${to}.csv`)
+      setMessage(days ? '' : 'No attendance in that period (the file only has names).')
+    } catch (err) {
+      setMessage(err.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section className="card">
+      <div className="card-title"><span>Download attendance</span></div>
+      <div className="date-range">
+        <label className="field"><span>From</span>
+          <input type="date" value={from} max={today} onChange={(e) => e.target.value && setFrom(e.target.value)} />
+        </label>
+        <label className="field"><span>To</span>
+          <input type="date" value={to} max={today} onChange={(e) => e.target.value && setTo(e.target.value)} />
+        </label>
+      </div>
+      <button className="btn btn-primary" onClick={download} disabled={busy || users.length === 0}>
+        {busy ? 'Preparing…' : '⬇ Download (Excel / Sheets)'}
+      </button>
+      <p className="muted tiny">
+        One row per member, one column per workshop day, P = present, with totals and %.
+      </p>
+      {message && <p className="note">{message}</p>}
     </section>
   )
 }

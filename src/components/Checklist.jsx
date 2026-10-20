@@ -3,7 +3,7 @@ import {
   addDoc, collection, deleteDoc, doc, onSnapshot, orderBy, query, serverTimestamp, updateDoc,
 } from 'firebase/firestore'
 import { db } from '../firebase'
-import { DOMAINS } from '../config'
+import { ALL_DOMAINS, DOMAINS } from '../config'
 import { fmtDateTime } from '../lib/dates'
 
 export default function Checklist({ me }) {
@@ -19,12 +19,15 @@ export default function Checklist({ me }) {
     (err) => setError(err.message),
   ), [])
 
+  // A domain's view also includes tasks meant for all domains.
+  const inFilter = (t, f) => f === 'All' || t.domain === f || t.domain === ALL_DOMAINS
+
   const visible = useMemo(() => {
-    const list = filter === 'All' ? tasks : tasks.filter((t) => t.domain === filter)
+    const list = tasks.filter((t) => inFilter(t, filter))
     return [...list.filter((t) => !t.done), ...list.filter((t) => t.done)]
   }, [tasks, filter])
 
-  const openCount = (d) => tasks.filter((t) => !t.done && (d === 'All' || t.domain === d)).length
+  const openCount = (f) => tasks.filter((t) => !t.done && inFilter(t, f)).length
 
   async function add(e) {
     e.preventDefault()
@@ -85,7 +88,7 @@ export default function Checklist({ me }) {
           maxLength={200}
         />
         <select value={domain} onChange={(e) => setDomain(e.target.value)} aria-label="Domain">
-          {DOMAINS.map((d) => <option key={d}>{d}</option>)}
+          {[...DOMAINS, ALL_DOMAINS].map((d) => <option key={d}>{d}</option>)}
         </select>
         <button className="btn btn-primary" disabled={!title.trim()}>Add</button>
       </form>
@@ -112,7 +115,7 @@ export default function Checklist({ me }) {
               <div className="task-body">
                 <div className="task-title">{t.title}</div>
                 <div className="task-meta">
-                  <span className="tag">{t.domain}</span>
+                  <span className={`tag ${t.domain === ALL_DOMAINS ? 'tag-all' : ''}`}>{t.domain}</span>
                   {t.done
                     ? <>Done by {t.doneByName} · {fmtDateTime(t.doneAt)}</>
                     : <>Added by {t.createdByName} · {fmtDateTime(t.createdAt)}</>}

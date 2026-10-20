@@ -7,6 +7,7 @@ import { refreshNotifications } from './lib/notifications'
 import Logo from './components/Logo'
 import SignIn from './components/SignIn'
 import Onboarding from './components/Onboarding'
+import Permissions, { permissionsAsked } from './components/Permissions'
 import Home from './components/Home'
 import Admin from './components/Admin'
 import Profile from './components/Profile'
@@ -16,6 +17,7 @@ export default function App() {
   const [profile, setProfile] = useState(undefined)
   const [tab, setTab] = useState('home')
   const [authError, setAuthError] = useState('')
+  const [askPermissions, setAskPermissions] = useState(() => !permissionsAsked())
 
   useEffect(() => {
     getRedirectResult(auth).catch((err) => setAuthError(err.message))
@@ -49,6 +51,7 @@ export default function App() {
   }
   if (!user) return <SignIn error={authError} />
   if (!profile) return <Onboarding user={user} />
+  if (askPermissions) return <Permissions onDone={() => setAskPermissions(false)} />
 
   const isAdmin = profile.isAdmin === true || user.email === OWNER_EMAIL
   const me = { ...profile, uid: user.uid, isAdmin }
