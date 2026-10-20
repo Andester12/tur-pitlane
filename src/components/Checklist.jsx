@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   addDoc, collection, deleteDoc, doc, onSnapshot, orderBy, query, serverTimestamp, updateDoc,
 } from 'firebase/firestore'
@@ -12,6 +12,14 @@ export default function Checklist({ me }) {
   const [title, setTitle] = useState('')
   const [domain, setDomain] = useState(me.domain)
   const [error, setError] = useState('')
+  const input = useRef(null)
+
+  // The top bar's "New Task" button jumps here and focuses the add field.
+  useEffect(() => {
+    const focus = () => { input.current?.focus(); input.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }) }
+    window.addEventListener('pitlane:new-task', focus)
+    return () => window.removeEventListener('pitlane:new-task', focus)
+  }, [])
 
   useEffect(() => onSnapshot(
     query(collection(db, 'tasks'), orderBy('createdAt', 'desc')),
@@ -82,6 +90,7 @@ export default function Checklist({ me }) {
 
       <form className="add-task" onSubmit={add}>
         <input
+          ref={input}
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           placeholder="Add a task…"

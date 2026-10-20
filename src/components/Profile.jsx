@@ -5,17 +5,18 @@ import { auth, db } from '../firebase'
 import { DOMAINS } from '../config'
 import { enableNotifications, notificationState } from '../lib/notifications'
 import InstallHint from './InstallHint'
+import { roleLabel } from '../lib/roles'
 
 export default function Profile({ me, user }) {
   return (
-    <>
+    <div className="grid grid-2">
       <section className="card profile">
         {user.photoURL && <img className="avatar avatar-lg" src={user.photoURL} alt="" referrerPolicy="no-referrer" />}
         <div>
           <div className="profile-name">{me.name}</div>
           <div className="muted small">{me.email}</div>
           <div className="muted small">
-            {me.domain}{me.isAdmin && <span className="badge">Admin</span>}
+            {me.domain} <span className="badge">{roleLabel(me)}</span>
           </div>
         </div>
       </section>
@@ -28,7 +29,7 @@ export default function Profile({ me, user }) {
       </section>
 
       <Settings me={me} />
-    </>
+    </div>
   )
 }
 

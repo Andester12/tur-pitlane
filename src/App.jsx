@@ -8,14 +8,18 @@ import Logo from './components/Logo'
 import SignIn from './components/SignIn'
 import Onboarding from './components/Onboarding'
 import Permissions, { permissionsAsked } from './components/Permissions'
-import Home from './components/Home'
+import Layout from './components/Layout'
+import Dashboard from './components/Dashboard'
+import Checklist from './components/Checklist'
+import AttendancePage from './components/AttendancePage'
 import Admin from './components/Admin'
 import Profile from './components/Profile'
+import { useRoute } from './lib/route'
 
 export default function App() {
   const [user, setUser] = useState(undefined) // undefined = loading, null = signed out
   const [profile, setProfile] = useState(undefined)
-  const [tab, setTab] = useState('home')
+  const route = useRoute()
   const [authError, setAuthError] = useState('')
   const [askPermissions, setAskPermissions] = useState(() => !permissionsAsked())
 
@@ -56,33 +60,17 @@ export default function App() {
   const isAdmin = profile.isAdmin === true || user.email === OWNER_EMAIL
   const me = { ...profile, uid: user.uid, isAdmin }
 
+  const pages = {
+    tasks: () => <Checklist me={me} />,
+    attendance: () => <AttendancePage me={me} />,
+    admin: isAdmin ? () => <Admin me={me} /> : null,
+    profile: () => <Profile me={me} user={user} />,
+  }
+  const page = pages[route] ? route : 'dashboard'
+
   return (
-    <div className="app">
-      <header className="topbar">
-        <Logo small />
-        <span className="topbar-domain">{me.domain}</span>
-      </header>
-
-      <main className="content">
-        {tab === 'home' && <Home me={me} />}
-        {tab === 'admin' && isAdmin && <Admin me={me} />}
-        {tab === 'profile' && <Profile me={me} user={user} />}
-      </main>
-
-      <nav className="tabbar">
-        <TabButton id="home" tab={tab} setTab={setTab} icon="🏁" label="Pitlane" />
-        {isAdmin && <TabButton id="admin" tab={tab} setTab={setTab} icon="🛠️" label="Admin" />}
-        <TabButton id="profile" tab={tab} setTab={setTab} icon="👤" label="Profile" />
-      </nav>
-    </div>
-  )
-}
-
-function TabButton({ id, tab, setTab, icon, label }) {
-  return (
-    <button className={`tab ${tab === id ? 'active' : ''}`} onClick={() => setTab(id)}>
-      <span className="tab-icon" aria-hidden>{icon}</span>
-      <span>{label}</span>
-    </button>
+    <Layout me={me} route={page}>
+      {page === 'dashboard' ? <Dashboard me={me} /> : pages[page]()}
+    </Layout>
   )
 }

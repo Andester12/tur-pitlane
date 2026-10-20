@@ -7,29 +7,31 @@ import { DOMAINS, OWNER_EMAIL } from '../config'
 import { todayStr, fmtTime, fmtDateTime } from '../lib/dates'
 import { getPosition, metersPerDegLng } from '../lib/geo'
 import { queueAttendanceSync, syncAttendanceSheet } from '../lib/attendanceSheet'
+import { ROLES, roleLabel, roleOf } from '../lib/roles'
 
-export default function Admin({ me }) {
+export function useMembers() {
   const [users, setUsers] = useState([])
   const [error, setError] = useState('')
-
   useEffect(() => onSnapshot(
     query(collection(db, 'users'), orderBy('name')),
     (snap) => setUsers(snap.docs.map((d) => ({ uid: d.id, ...d.data() }))),
     (err) => setError(err.message),
   ), [])
+  return [users, error]
+}
 
+export default function Admin({ me }) {
+  const [users, error] = useMembers()
   return (
-    <>
-      {error && <p className="error">{error}</p>}
-      <AttendancePanel me={me} users={users} />
-      <SheetPanel />
+    <div className="grid grid-2">
+      {error && <p className="error span-all">{error}</p>}
       <MembersPanel me={me} users={users} />
       <LocationPanel me={me} />
-    </>
+    </div>
   )
 }
 
-function AttendancePanel({ me, users }) {
+export function AttendancePanel({ me, users }) {
   const [date, setDate] = useState(todayStr())
   const [records, setRecords] = useState({})
   const [error, setError] = useState('')
@@ -125,7 +127,7 @@ function AttendancePanel({ me, users }) {
   )
 }
 
-function SheetPanel() {
+export function SheetPanel() {
   const [sheet, setSheet] = useState(undefined)
   const [month, setMonth] = useState(todayStr().slice(0, 7))
   const [busy, setBusy] = useState(false)
@@ -194,9 +196,13 @@ function MembersPanel({ me, users }) {
     }
   }
 
-  const setAdmin = (u, value) => {
-    if (!confirm(value ? `Make ${u.name} an admin?` : `Remove admin rights from ${u.name}?`)) return
-    run(() => updateDoc(doc(db, 'users', u.uid), { isAdmin: value }))
+  // Every role except Member has full admin powers.
+  const setRole = (u, role) => {
+    if (role === roleOf(u)) return
+    const label = ROLES.find((r) => r.id === role).label
+    const note = role === 'member' ? ' They will lose admin powers.' : ' This gives them admin powers.'
+    if (!confirm(`Make ${u.name} ${label}?${note}`)) return
+    run(() => updateDoc(doc(db, 'users', u.uid), { role, isAdmin: role !== 'member' }))
   }
 
   const setDomain = (u, domain) => {
@@ -233,7 +239,7 @@ function MembersPanel({ me, users }) {
       <ul className="rows">
         {shown.map((u) => {
           const owner = u.email === OWNER_EMAIL
-          const admin = owner || u.isAdmin
+          const role = roleOf(u)
           const open = editing === u.uid
           return (
             <li key={u.uid} className={open ? 'editing' : ''}>
@@ -241,7 +247,7 @@ function MembersPanel({ me, users }) {
                 {u.photoURL ? <img className="avatar" src={u.photoURL} alt="" referrerPolicy="no-referrer" /> : <span className="avatar" />}
                 <div className="row-main">
                   <div>
-                    {u.name} {admin && <span className="badge">{owner ? 'Owner' : 'Admin'}</span>}
+                    {u.name} {role !== 'member' && <span className={`badge badge-${role}`}>{roleLabel(u)}</span>}
                   </div>
                   <div className="muted tiny">{u.domain} · {u.email}</div>
                 </div>
@@ -261,12 +267,15 @@ function MembersPanel({ me, users }) {
                   {owner ? (
                     <p className="muted tiny">The owner is always an admin and can't be removed.</p>
                   ) : (
-                    <div className="btn-row">
-                      {admin
-                        ? <button className="btn btn-small" onClick={() => setAdmin(u, false)}>Remove admin</button>
-                        : <button className="btn btn-small" onClick={() => setAdmin(u, true)}>Make admin</button>}
+                    <>
+                      <label className="field">
+                        <span>Role</span>
+                        <select value={role} onChange={(e) => setRole(u, e.target.value)}>
+                          {ROLES.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}
+                        </select>
+                      </label>
                       <button className="btn btn-small btn-danger" onClick={() => remove(u)}>Remove from team</button>
-                    </div>
+                    </>
                   )}
                 </div>
               )}
@@ -355,7 +364,7 @@ function RemovedMembers() {
 
 const LocationMap = lazy(() => import('./LocationMap'))
 
-function LocationPanel({ me }) {
+export function LocationPanel({ me }) {
   const [config, setConfig] = useState(undefined)
   const [pin, setPin] = useState(null)
   const [radius, setRadius] = useState(100)

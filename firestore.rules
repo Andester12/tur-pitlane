@@ -47,12 +47,16 @@ service cloud.firestore {
           && str(request.resource.data.name, 80)
           && validDomain(request.resource.data.domain))
         ||
-        // Admins can change anyone's domain and grant / remove admin. The owner can never be demoted.
+        // Admins can change anyone's domain and role. Every role except 'member' has admin powers.
+        // The owner's role can never change.
         (isAdmin()
-          && changed().hasOnly(['isAdmin', 'domain'])
+          && changed().hasOnly(['isAdmin', 'domain', 'role'])
           && request.resource.data.isAdmin is bool
           && validDomain(request.resource.data.domain)
-          && (resource.data.email != ownerEmail() || request.resource.data.isAdmin == resource.data.isAdmin))
+          && (!('role' in request.resource.data) || (
+                request.resource.data.role in ['member', 'lead', 'captain', 'admin']
+                && request.resource.data.isAdmin == (request.resource.data.role != 'member')))
+          && (resource.data.email != ownerEmail() || changed().hasOnly(['domain'])))
       );
 
       // Admins can remove a member (never the owner); the same write must add them to /blocked.
