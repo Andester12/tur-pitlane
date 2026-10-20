@@ -29,7 +29,13 @@ export default function App() {
     }
     return onSnapshot(
       doc(db, 'users', user.uid),
-      (snap) => setProfile(snap.exists() ? { id: snap.id, ...snap.data() } : null),
+      { includeMetadataChanges: true },
+      (snap) => {
+        const data = snap.exists() ? { id: snap.id, ...snap.data() } : null
+        // A brand-new profile that the server hasn't confirmed yet: stay on the join screen,
+        // otherwise the main page's reads are refused by the rules (no profile on the server yet).
+        setProfile((prev) => (data && snap.metadata.hasPendingWrites && !prev ? prev : data))
+      },
       (err) => { console.error(err); setProfile(null) },
     )
   }, [user])
