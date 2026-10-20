@@ -184,6 +184,20 @@ service cloud.firestore {
           && request.resource.data.acks.diff(resource.data.get('acks', {})).affectedKeys().hasOnly([request.auth.uid])
           && str(request.resource.data.acks[request.auth.uid], 80))
         ||
+        // Flag for review / clear the flag: anyone on the team.
+        (changed().hasOnly(['flagged', 'flaggedByUid', 'flaggedByName', 'flaggedAt'])
+          && (
+            (request.resource.data.flagged == true
+              && request.resource.data.flaggedByUid == request.auth.uid
+              && str(request.resource.data.flaggedByName, 80)
+              && request.resource.data.flaggedAt == request.time)
+            ||
+            (request.resource.data.flagged == false
+              && request.resource.data.flaggedByUid == null
+              && request.resource.data.flaggedByName == null
+              && request.resource.data.flaggedAt == null)
+          ))
+        ||
         // Edit details: the creator or any admin-level role.
         ((isAdmin() || resource.data.createdByUid == request.auth.uid)
           && changed().hasOnly(['title', 'description', 'domains', 'interdomain', 'assigneeIds', 'assigneeNames',

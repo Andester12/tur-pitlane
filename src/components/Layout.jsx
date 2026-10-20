@@ -84,13 +84,16 @@ export default function Layout({ me, route, children }) {
           <div className="topbar-actions">
             <WorkshopPill onClick={() => setWorkshop(true)} />
             <Bell me={me} />
-            <button className="btn btn-primary btn-icon-text" onClick={newTask} title="New task">
-              <Icon name="plus" size={18} /><span className="hide-mobile">New Task</span>
+            <button className="btn btn-primary hide-mobile" onClick={newTask} title="New task">
+              <Icon name="plus" size={18} /><span>New Task</span>
             </button>
           </div>
         </header>
         <main className="content">{children}</main>
       </div>
+
+      {/* Phones: the most common action sits under the thumb. */}
+      <button className="fab only-mobile" onClick={newTask} aria-label="Add task"><Icon name="plus" size={26} /></button>
 
       <WorkshopSheet me={me} open={workshop} onClose={() => setWorkshop(false)} />
     </div>

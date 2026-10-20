@@ -138,8 +138,10 @@ function Ring({ label, value, sub }) {
           strokeDasharray={c} strokeDashoffset={c * (1 - value / 100)} transform="rotate(-90 32 32)" />
         <text x="32" y="36" textAnchor="middle" className="ring-text">{value}%</text>
       </svg>
-      <div className="ring-label">{label}</div>
-      <div className="ring-sub">{sub}</div>
+      <div className="ring-text-wrap">
+        <div className="ring-label">{label}</div>
+        <div className="ring-sub">{sub}</div>
+      </div>
     </div>
   )
 }

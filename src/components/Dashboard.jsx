@@ -20,6 +20,7 @@ export default function Dashboard({ me }) {
   const open = list.filter((t) => !t.done)
   const mine = open.filter((t) => isMine(t, me))
   const acks = open.filter((t) => needsMyAck(t, me))
+  const flagged = open.filter((t) => t.flagged)
   // Changes whenever a task is added, completed or removed, so the tracker re-counts.
   const version = list.map((t) => `${t.id}${t.done ? 1 : 0}`).join()
 
@@ -50,6 +51,13 @@ export default function Dashboard({ me }) {
       {acks.length > 0 && (
         <a className="ack-banner span-all" href="#/tasks">
           <Icon name="bell" size={18} /> {acks.length} interdomain task{acks.length > 1 ? 's need' : ' needs'} your acknowledgement
+          <Icon name="chevron" size={16} />
+        </a>
+      )}
+
+      {me.isAdmin && flagged.length > 0 && (
+        <a className="ack-banner flag-banner span-all" href="#/tasks">
+          ⚑ {flagged.length} task{flagged.length > 1 ? 's' : ''} flagged for review
           <Icon name="chevron" size={16} />
         </a>
       )}
@@ -86,6 +94,7 @@ function TasksGlimpse({ tasks, loading, error, me }) {
               <div className="task-body">
                 <div className="task-title">{t.title}</div>
                 <div className="task-meta">
+                  {t.flagged && <span className="flag-badge">⚑ Flagged</span>}
                   <PriorityBadge p={t.priority} />
                   {t.interdomain && <span className="badge badge-inter">Interdomain</span>}
                   {t.assigneeIds.includes(me.uid) ? <span>Assigned to you</span> : <span>{t.domains.join(', ')}</span>}

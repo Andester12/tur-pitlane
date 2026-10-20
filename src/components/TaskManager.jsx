@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { DOMAINS } from '../config'
 import { fmtDateTime } from '../lib/dates'
 import { useMembers } from '../lib/members'
 import {
-  acknowledge, blockers, deleteTask, needsMyAck, PRIORITIES, priorityLabel, setDone, upgradeLegacyTasks, useActiveTasks,
+  acknowledge, blockers, deleteTask, needsMyAck, PRIORITIES, priorityLabel, setDone, setFlag, upgradeLegacyTasks, useActiveTasks,
 } from '../lib/tasks'
 import Icon from './Icon'
 import TaskForm from './TaskForm'
@@ -48,7 +48,7 @@ export default function TaskManager({ me }) {
       (domain === 'All' || t.domains.includes(domain))
       && (priority === 'any' || t.priority === priority)
       && (who === 'anyone' || (who === 'me' ? t.assigneeIds.includes(me.uid) : t.assigneeIds.length === 0))
-      && (status === 'all' || (status === 'open' ? !t.done : t.done))
+      && (status === 'all' || (status === 'open' ? !t.done : status === 'flagged' ? t.flagged : t.done))
       && (!s || `${t.title} ${t.description} ${t.assigneeNames.join(' ')}`.toLowerCase().includes(s)))
   }, [list, domain, priority, who, status, search, me.uid])
 
@@ -78,6 +78,7 @@ export default function TaskManager({ me }) {
           <select value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Status">
             <option value="open">Open</option>
             <option value="done">Done (last 7 days)</option>
+            <option value="flagged">Flagged for review</option>
             <option value="all">All</option>
           </select>
           <button className="btn btn-primary" onClick={() => setForm({ open: true, task: null })}>
@@ -108,17 +109,22 @@ export default function TaskManager({ me }) {
               <TaskRow key={t.id} t={t} me={me} byId={byId}
                 onOpen={() => setDetailId(t.id)}
                 onToggle={() => run(() => setDone(t, me, !t.done))}
+                onFlag={() => run(() => setFlag(t, me, !t.flagged))}
                 onAck={() => run(() => acknowledge(t, me))} />
             ))}
           </ul>
         )}
-        <p className="muted tiny">Completed tasks leave this list after 7 days but still count towards the build tracker.</p>
+        <p className="muted tiny">
+          <span className="only-touch">Swipe a task right to complete it, left to flag it for review. </span>
+          Completed tasks leave this list after 7 days but still count towards the build tracker.
+        </p>
       </section>
 
       <TaskDetail task={detail} me={me} byId={byId} members={members}
         onClose={() => setDetailId(null)}
         onEdit={() => setForm({ open: true, task: detail })}
         onToggle={() => run(() => setDone(detail, me, !detail.done))}
+        onFlag={() => run(() => setFlag(detail, me, !detail.flagged))}
         onAck={() => run(() => acknowledge(detail, me))}
         onDelete={() => {
           if (!confirm(`Delete "${detail.title}"?`)) return
@@ -138,34 +144,76 @@ export function PriorityBadge({ p }) {
   return <span className={`prio prio-${p}`}>{priorityLabel(p)}</span>
 }
 
-export function TaskRow({ t, me, byId, onOpen, onToggle, onAck }) {
+const SWIPE_AT = 80
+
+// Swipe right = complete, swipe left = flag / unflag for review (touch only; taps still open the task).
+export function TaskRow({ t, me, byId, onOpen, onToggle, onFlag, onAck }) {
   const blocked = !t.done && blockers(t, byId).length > 0
+  const [dx, setDx] = useState(0)
+  const touch = useRef(null)
+  const swiped = useRef(false)
+
+  const start = (e) => {
+    const p = e.touches[0]
+    touch.current = { x: p.clientX, y: p.clientY, dir: null }
+    swiped.current = false
+  }
+  const move = (e) => {
+    const s = touch.current
+    if (!s) return
+    const p = e.touches[0]
+    const x = p.clientX - s.x
+    const y = p.clientY - s.y
+    if (!s.dir && (Math.abs(x) > 10 || Math.abs(y) > 10)) s.dir = Math.abs(x) > Math.abs(y) ? 'h' : 'v'
+    if (s.dir === 'h') setDx(Math.max(-130, Math.min(130, x)))
+  }
+  const end = () => {
+    if (touch.current?.dir === 'h') {
+      swiped.current = true
+      if (dx >= SWIPE_AT && !t.done && !blocked) { navigator.vibrate?.(15); onToggle() }
+      if (dx <= -SWIPE_AT) { navigator.vibrate?.(15); onFlag() }
+    }
+    touch.current = null
+    setDx(0)
+  }
+  const open = () => { if (!swiped.current) onOpen() }
+  const rightLabel = t.done ? 'Already done' : blocked ? 'Blocked' : '✓ Complete'
+
   return (
-    <li className={`task ${t.done ? 'done' : ''} ${t.priority === 'critical' && !t.done ? 'critical' : ''}`}>
-      <button className={`check ${blocked ? 'blocked' : ''}`} onClick={onToggle} disabled={blocked}
-        aria-label={t.done ? 'Mark not done' : 'Mark done'} title={blocked ? 'Blocked by other tasks' : ''}>
-        {t.done ? '✓' : blocked ? <Icon name="lock" size={13} /> : ''}
-      </button>
-      <button className="task-body" onClick={onOpen}>
-        <div className="task-title">{t.title}</div>
-        <div className="task-meta">
-          <PriorityBadge p={t.priority} />
-          {t.interdomain && <span className="badge badge-inter">Interdomain</span>}
-          {t.domains.map((d) => <span key={d} className="tag">{d}</span>)}
-          {t.assigneeNames.length > 0 && <span>→ {t.assigneeNames.join(', ')}</span>}
-          {blocked && <span className="blocked-note">Blocked</span>}
-          {t.description && <span className="faint">· notes</span>}
+    <li className={`task ${t.done ? 'done' : ''} ${t.priority === 'critical' && !t.done ? 'critical' : ''} ${t.flagged ? 'flagged' : ''}`}>
+      {dx !== 0 && (
+        <div className={`swipe-bg ${dx > 0 ? 'right' : 'left'} ${Math.abs(dx) >= SWIPE_AT ? 'armed' : ''} ${dx > 0 && (t.done || blocked) ? 'nope' : ''}`}>
+          <span>{dx > 0 ? rightLabel : t.flagged ? 'Clear flag' : '⚑ Flag for review'}</span>
         </div>
-        <div className="task-meta faint">
-          {t.done ? <>Done by {t.doneByName} · {fmtDateTime(t.doneAt)}</> : <>Added by {t.createdByName} · {fmtDateTime(t.createdAt)}</>}
-        </div>
-      </button>
-      {needsMyAck(t, me) && <button className="btn btn-small btn-ack" onClick={onAck}>Acknowledge</button>}
+      )}
+      <div className={`task-row ${dx !== 0 ? 'swiping' : ''}`} style={dx ? { transform: `translateX(${dx}px)` } : undefined}
+        onTouchStart={start} onTouchMove={move} onTouchEnd={end} onTouchCancel={end}>
+        <button className={`check ${blocked ? 'blocked' : ''}`} onClick={onToggle} disabled={blocked}
+          aria-label={t.done ? 'Mark not done' : 'Mark done'} title={blocked ? 'Blocked by other tasks' : ''}>
+          {t.done ? '✓' : blocked ? <Icon name="lock" size={13} /> : ''}
+        </button>
+        <button className="task-body" onClick={open}>
+          <div className="task-title">{t.title}</div>
+          <div className="task-meta">
+            {t.flagged && <span className="flag-badge">⚑ Flagged</span>}
+            <PriorityBadge p={t.priority} />
+            {t.interdomain && <span className="badge badge-inter">Interdomain</span>}
+            {t.domains.map((d) => <span key={d} className="tag">{d}</span>)}
+            {t.assigneeNames.length > 0 && <span>→ {t.assigneeNames.join(', ')}</span>}
+            {blocked && <span className="blocked-note">Blocked</span>}
+            {t.description && <span className="faint">· notes</span>}
+          </div>
+          <div className="task-meta faint">
+            {t.done ? <>Done by {t.doneByName} · {fmtDateTime(t.doneAt)}</> : <>Added by {t.createdByName} · {fmtDateTime(t.createdAt)}</>}
+          </div>
+        </button>
+        {needsMyAck(t, me) && <button className="btn btn-small btn-ack" onClick={onAck}>Acknowledge</button>}
+      </div>
     </li>
   )
 }
 
-export function TaskDetail({ task, me, byId, members, onClose, onEdit, onToggle, onAck, onDelete, onOpenTask, error }) {
+export function TaskDetail({ task, me, byId, members, onClose, onEdit, onToggle, onFlag, onAck, onDelete, onOpenTask, error }) {
   const open = !!task
   const t = task
   const blocking = t ? blockers(t, byId) : []
@@ -196,6 +244,9 @@ export function TaskDetail({ task, me, byId, members, onClose, onEdit, onToggle,
               </div>
             </div>
 
+            {t.flagged && (
+              <div className="flag-note">⚑ Flagged for review by {t.flaggedByName} · {fmtDateTime(t.flaggedAt)}</div>
+            )}
             {t.description && <p className="detail-desc">{t.description}</p>}
 
             <dl className="detail-grid">
@@ -250,6 +301,7 @@ export function TaskDetail({ task, me, byId, members, onClose, onEdit, onToggle,
               </button>
               <div className="btn-row">
                 {canEdit && <button className="btn" onClick={onEdit}>Edit</button>}
+                <button className="btn btn-flag" onClick={onFlag}>{t.flagged ? 'Clear flag' : '⚑ Flag for review'}</button>
                 {canDelete && <button className="btn btn-danger-ghost" onClick={onDelete}>Delete</button>}
               </div>
             </div>

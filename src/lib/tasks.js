@@ -33,6 +33,7 @@ export function normalize(t) {
     priority: t.priority || 'medium',
     dependsOn: t.dependsOn || [],
     acks: t.acks || {},
+    flagged: t.flagged === true,
     legacy: !Array.isArray(t.domains),
   }
 }
@@ -133,6 +134,13 @@ export function setDone(task, me, done) {
   return updateDoc(doc(db, 'tasks', task.id), done
     ? { done: true, doneByUid: me.uid, doneByName: me.name, doneAt: serverTimestamp() }
     : { done: false, doneByUid: null, doneByName: null, doneAt: null })
+}
+
+// "Flag for review": anyone can flag or clear it.
+export function setFlag(task, me, flagged) {
+  return updateDoc(doc(db, 'tasks', task.id), flagged
+    ? { flagged: true, flaggedByUid: me.uid, flaggedByName: me.name, flaggedAt: serverTimestamp() }
+    : { flagged: false, flaggedByUid: null, flaggedByName: null, flaggedAt: null })
 }
 
 export function acknowledge(task, me) {
