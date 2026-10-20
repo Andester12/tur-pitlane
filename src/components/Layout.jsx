@@ -6,11 +6,15 @@ import { roleLabel } from '../lib/roles'
 import Icon from './Icon'
 import Logo from './Logo'
 import { WorkshopPill, WorkshopSheet } from './Workshop'
+import Bell from './Bell'
 
 export const NAV = [
   { id: 'dashboard', label: 'Dashboard', icon: 'dashboard' },
   { id: 'tasks', label: 'Task Manager', icon: 'tasks' },
   { id: 'attendance', label: 'Attendance & Reports', icon: 'attendance' },
+  { id: 'bom', label: 'BOM & Procurement', icon: 'box' },
+  { id: 'vendors', label: 'Vendor Contacts', icon: 'phone' },
+  { id: 'ti', label: 'TI Checklist', icon: 'shield' },
   { id: 'admin', label: 'Admin', icon: 'admin', adminOnly: true },
   { id: 'profile', label: 'Profile', icon: 'profile' },
 ]
@@ -79,6 +83,7 @@ export default function Layout({ me, route, children }) {
           <h1 className="page-title">{current.label}</h1>
           <div className="topbar-actions">
             <WorkshopPill onClick={() => setWorkshop(true)} />
+            <Bell me={me} />
             <button className="btn btn-primary btn-icon-text" onClick={newTask} title="New task">
               <Icon name="plus" size={18} /><span className="hide-mobile">New Task</span>
             </button>

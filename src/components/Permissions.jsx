@@ -14,7 +14,7 @@ function markAsked() {
 }
 
 // Shown once per device, right after signing in: asks for notifications and location in one tap.
-export default function Permissions({ onDone }) {
+export default function Permissions({ domain, onDone }) {
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState(null)
 
@@ -30,7 +30,7 @@ export default function Permissions({ onDone }) {
       out.notifications = iosNeedsInstall ? 'install' : 'unsupported'
     } else if (Notification.permission === 'default') {
       try {
-        out.notifications = await enableNotifications()
+        out.notifications = await enableNotifications(domain)
       } catch (err) {
         console.warn(err)
         out.notifications = Notification.permission === 'granted' ? 'granted' : 'error'

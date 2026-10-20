@@ -30,6 +30,13 @@ export default function TaskManager({ me }) {
     return () => window.removeEventListener('pitlane:new-task', open)
   }, [])
 
+  // Notifications in the bell open a specific task here.
+  useEffect(() => {
+    const show = (e) => setDetailId(e.detail)
+    window.addEventListener('pitlane:open-task', show)
+    return () => window.removeEventListener('pitlane:open-task', show)
+  }, [])
+
   // Quietly upgrade old single-domain tasks the first time an admin opens this page.
   useEffect(() => {
     if (me.isAdmin && tasks?.some((t) => t.legacy)) upgradeLegacyTasks(tasks).catch((e) => console.warn(e))

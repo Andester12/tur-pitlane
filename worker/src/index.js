@@ -1,9 +1,11 @@
 // TUR Pitlane Cloudflare Worker (free plan)
 //
-//  POST /subscribe  { token }   subscribe a device to workshop notifications
-//  POST /notify                  tell everyone the current workshop status
-//  POST /sync-attendance { month? }  rebuild that month's tab in the attendance Google Sheet
-//  daily cron                    delete old workshop log entries, re-sync the attendance sheet
+//  POST /subscribe { token }          register this device: workshop + its domain + personal notifications
+//  POST /notify                       tell everyone the current workshop status
+//  POST /notify-task { taskId }       notify the right people about a new / changed task
+//  POST /unsubscribe-user { uid }     (admins) stop all notifications to a removed member's devices
+//  POST /sync-attendance { month? }   rebuild that month's tab in the attendance Google Sheet
+//  daily cron                         trim workshop log + notification feed, re-sync the attendance sheet
 //
 // Secrets / vars (see wrangler.toml):
 //  SERVICE_ACCOUNT   Firebase service-account JSON (secret, set with `wrangler secret put`)
@@ -13,9 +15,13 @@
 //  OWNER_EMAIL       the app owner (always an admin)
 //  SHEET_ID          Google Sheet id for attendance (secret); the sheet is shared with the service account
 
+// FCM topics: "workshop" (everyone), "domain-<Domain>", "user-<uid>".
 const TOPIC = 'workshop'
+const DOMAIN_TOPICS = ['Powertrain', 'Suspension', 'Steering', 'Frames', 'Brakes'].map((d) => `domain-${d}`)
 const LOG_RETENTION_DAYS = 30
+const FEED_RETENTION_DAYS = 30
 const NOTIFY_WINDOW_MS = 2 * 60 * 1000
+const MAX_ASSIGNEE_PUSHES = 10
 
 export default {
   async fetch(request, env) {
@@ -27,10 +33,16 @@ export default {
       if (request.method !== 'POST') return json({ error: 'not found' }, 404, cors)
 
       const user = await verifyIdToken(request, env)
-      if (url.pathname === '/subscribe') return json(await subscribe(request, env, user), 200, cors)
-      if (url.pathname === '/notify') return json(await notify(env, user), 200, cors)
-      if (url.pathname === '/sync-attendance') return json(await syncAttendance(request, env, user), 200, cors)
-      return json({ error: 'not found' }, 404, cors)
+      const routes = {
+        '/subscribe': subscribe,
+        '/notify': (_req, e, u) => notify(e, u),
+        '/notify-task': notifyTask,
+        '/unsubscribe-user': unsubscribeUser,
+        '/sync-attendance': syncAttendance,
+      }
+      const handler = routes[url.pathname]
+      if (!handler) return json({ error: 'not found' }, 404, cors)
+      return json(await handler(request, env, user), 200, cors)
     } catch (err) {
       const status = err.status || 500
       if (status === 500) console.error(err)
@@ -54,25 +66,36 @@ export default {
 
 // ---------------------------------------------------------------- handlers
 
+async function memberProfile(env, user) {
+  const profile = await firestoreGet(env, `users/${user.uid}`)
+  if (!profile) throw httpError(403, 'not a member')
+  return { ...profile, isAdmin: profile.isAdmin === true || user.email === env.OWNER_EMAIL }
+}
+
 async function subscribe(request, env, user) {
   const { token } = await request.json().catch(() => ({}))
   if (typeof token !== 'string' || token.length < 20 || token.length > 4096) throw httpError(400, 'bad token')
 
-  // Only team members (people with a profile) can subscribe.
-  const profile = await firestoreGet(env, `users/${user.uid}`)
-  if (!profile) throw httpError(403, 'not a member')
+  const profile = await memberProfile(env, user)
+  const deviceId = await sha256Hex(token)
+  const previous = await firestoreGet(env, `devices/${deviceId}`)
 
-  const access = await accessToken(env)
-  const res = await fetch('https://iid.googleapis.com/iid/v1:batchAdd', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${access}`,
-      'Content-Type': 'application/json',
-      access_token_auth: 'true',
-    },
-    body: JSON.stringify({ to: `/topics/${TOPIC}`, registration_tokens: [token] }),
+  // Moved domain (or the device changed hands): drop the old domain / personal topics.
+  if (previous && previous.domain && previous.domain !== profile.domain) {
+    await topicMembership(env, 'batchRemove', `domain-${previous.domain}`, [token])
+  }
+  if (previous && previous.uid && previous.uid !== user.uid) {
+    await topicMembership(env, 'batchRemove', `user-${previous.uid}`, [token])
+  }
+  for (const topic of [TOPIC, `domain-${profile.domain}`, `user-${user.uid}`]) {
+    await topicMembership(env, 'batchAdd', topic, [token])
+  }
+  await firestorePatch(env, `devices/${deviceId}`, {
+    uid: { stringValue: user.uid },
+    domain: { stringValue: profile.domain },
+    token: { stringValue: token },
+    updatedAt: { timestampValue: new Date().toISOString() },
   })
-  if (!res.ok) throw new Error(`topic subscribe failed: ${res.status} ${await res.text()}`)
   return { ok: true }
 }
 
@@ -88,27 +111,130 @@ async function notify(env, user) {
   if (status.notifiedFor === status.updatedAt) return { ok: true, skipped: 'already sent' }
 
   const title = status.open ? '🟢 Workshop is OPEN' : '🔴 Workshop is CLOSED'
-  const body = `${status.open ? 'Opened' : 'Closed'} by ${status.updatedByName}`
+  const body = `${status.open ? 'Unlocked' : 'Locked'} by ${status.updatedByName}`
 
-  const access = await accessToken(env)
-  const res = await fetch(`https://fcm.googleapis.com/v1/projects/${env.PROJECT_ID}/messages:send`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${access}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      message: {
-        topic: TOPIC,
-        webpush: {
-          headers: { Urgency: 'high', TTL: '3600' },
-          data: { title, body, tag: 'workshop', url: env.APP_URL || '/' },
-        },
-      },
-    }),
-  })
-  if (!res.ok) throw new Error(`FCM send failed: ${res.status} ${await res.text()}`)
+  await sendPush(env, { topic: TOPIC }, { title, body, tag: 'workshop', url: env.APP_URL || '/' })
+  await addFeed(env, { type: 'workshop', title, body, all: true, byName: status.updatedByName })
 
   // Remember which change we announced so retries don't double-notify.
   await firestorePatch(env, 'workshop/status', { notifiedFor: { stringValue: status.updatedAt } })
   return { ok: true }
+}
+
+// Who hears about a task:
+//  - Interdomain, High or Safety Critical → everyone in the tagged domains
+//  - assignees (except whoever made the change) → always
+async function notifyTask(request, env, user) {
+  const { taskId } = await request.json().catch(() => ({}))
+  if (typeof taskId !== 'string' || !/^[A-Za-z0-9]{1,40}$/.test(taskId)) throw httpError(400, 'bad task id')
+
+  const profile = await memberProfile(env, user)
+  const task = await firestoreGet(env, `tasks/${taskId}`)
+  if (!task) throw httpError(404, 'no task')
+  if (task.createdByUid !== user.uid && !profile.isAdmin) throw httpError(403, 'not allowed')
+  if (task.done) return { ok: true, skipped: 'done' }
+
+  const domains = Array.isArray(task.domains) ? task.domains : []
+  const assignees = (Array.isArray(task.assigneeIds) ? task.assigneeIds : []).filter((id) => id !== user.uid)
+  const urgent = task.priority === 'critical' || task.priority === 'high'
+  const toDomains = task.interdomain || urgent ? domains.filter((d) => DOMAIN_TOPICS.includes(`domain-${d}`)) : []
+
+  // Only notify again if who-should-know changed (edits to the text alone stay quiet).
+  const signature = [task.priority, domains.join('+'), assignees.join('+')].join('|')
+  if (task.notifiedSig === signature) return { ok: true, skipped: 'already sent' }
+
+  const title = task.priority === 'critical' ? '⚠️ Safety Critical task'
+    : task.interdomain ? '🔗 Interdomain task: please acknowledge'
+      : task.priority === 'high' ? '❗ High priority task'
+        : '📋 Task assigned to you'
+  const body = `${task.title}${domains.length ? ` · ${domains.join(', ')}` : ''}`
+  const data = { title, body, tag: `task-${taskId}`, url: `${env.APP_URL || '/'}#/tasks` }
+
+  if (toDomains.length) {
+    await sendPush(env, { condition: toDomains.map((d) => `'domain-${d}' in topics`).join(' || ') }, data)
+  }
+  const targets = assignees.slice(0, MAX_ASSIGNEE_PUSHES)
+  for (let i = 0; i < targets.length; i += 5) {
+    const chunk = targets.slice(i, i + 5)
+    await sendPush(env, { condition: chunk.map((id) => `'user-${id}' in topics`).join(' || ') }, data)
+  }
+  if (toDomains.length || targets.length) {
+    await addFeed(env, { type: 'task', title, body, domains: toDomains, userIds: targets, taskId, byName: profile.name })
+  }
+
+  await firestorePatch(env, `tasks/${taskId}`, { notifiedSig: { stringValue: signature } })
+  return { ok: true }
+}
+
+async function unsubscribeUser(request, env, user) {
+  const { uid } = await request.json().catch(() => ({}))
+  if (typeof uid !== 'string' || !/^[A-Za-z0-9]{1,128}$/.test(uid)) throw httpError(400, 'bad uid')
+  const profile = await memberProfile(env, user)
+  if (!profile.isAdmin) throw httpError(403, 'admins only')
+
+  const devices = await firestoreQueryEq(env, 'devices', 'uid', uid)
+  const tokens = devices.map((d) => d.token).filter(Boolean)
+  if (tokens.length) {
+    for (const topic of [TOPIC, ...DOMAIN_TOPICS, `user-${uid}`]) {
+      await topicMembership(env, 'batchRemove', topic, tokens)
+    }
+  }
+  await firestoreDeleteAll(env, devices.map((d) => d.__name))
+  return { ok: true, devices: devices.length }
+}
+
+// ---------------------------------------------------------------- push helpers
+
+async function topicMembership(env, action, topic, tokens) {
+  const res = await fetch(`https://iid.googleapis.com/iid/v1:${action}`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${await accessToken(env)}`,
+      'Content-Type': 'application/json',
+      access_token_auth: 'true',
+    },
+    body: JSON.stringify({ to: `/topics/${topic}`, registration_tokens: tokens }),
+  })
+  if (!res.ok) throw new Error(`topic ${action} ${topic} failed: ${res.status} ${await res.text()}`)
+}
+
+async function sendPush(env, target, data) {
+  const res = await fetch(`https://fcm.googleapis.com/v1/projects/${env.PROJECT_ID}/messages:send`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${await accessToken(env)}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      message: { ...target, webpush: { headers: { Urgency: 'high', TTL: '3600' }, data } },
+    }),
+  })
+  if (!res.ok) throw new Error(`FCM send failed: ${res.status} ${await res.text()}`)
+}
+
+// In-app notification list (the bell). Readable by members, written only here.
+async function addFeed(env, { type, title, body, all = false, domains = [], userIds = [], taskId = '', byName = '' }) {
+  const strs = (list) => ({ arrayValue: { values: list.map((v) => ({ stringValue: v })) } })
+  const res = await fetch(`${docsBase(env)}/feed`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${await accessToken(env)}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      fields: {
+        type: { stringValue: type },
+        title: { stringValue: title },
+        body: { stringValue: body },
+        all: { booleanValue: all },
+        domains: strs(domains),
+        userIds: strs(userIds),
+        taskId: { stringValue: taskId },
+        byName: { stringValue: byName || '' },
+        at: { timestampValue: new Date().toISOString() },
+      },
+    }),
+  })
+  if (!res.ok) throw new Error(`feed write failed: ${res.status} ${await res.text()}`)
+}
+
+async function sha256Hex(text) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('')
 }
 
 async function syncAttendance(request, env, user) {
@@ -199,12 +325,14 @@ async function sheetsWrite(env, tab, values) {
 }
 
 async function cleanup(env) {
-  // Completed tasks are kept (the build tracker counts them); only the workshop log is trimmed.
+  // Completed tasks are kept (the build tracker counts them); only the workshop log and feed are trimmed.
   const day = 24 * 60 * 60 * 1000
   const logCutoff = new Date(Date.now() - LOG_RETENTION_DAYS * day).toISOString()
+  const feedCutoff = new Date(Date.now() - FEED_RETENTION_DAYS * day).toISOString()
   const oldLogs = await firestoreQueryNames(env, 'workshopLog', 'at', logCutoff)
-  await firestoreDeleteAll(env, oldLogs)
-  console.log(`cleanup: removed ${oldLogs.length} log entries`)
+  const oldFeed = await firestoreQueryNames(env, 'feed', 'at', feedCutoff)
+  await firestoreDeleteAll(env, [...oldLogs, ...oldFeed])
+  console.log(`cleanup: removed ${oldLogs.length} log entries, ${oldFeed.length} feed items`)
 }
 
 // ---------------------------------------------------------------- Firebase ID token check
@@ -364,6 +492,24 @@ async function firestoreQueryFields(env, collection, field, from, to, fields) {
   return (await res.json()).filter((r) => r.document).map((r) => fromFields(r.document.fields || {}))
 }
 
+// Docs where field == value (string), with their full resource name in __name.
+async function firestoreQueryEq(env, collection, field, value) {
+  const res = await fetch(`${docsBase(env)}:runQuery`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${await accessToken(env)}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      structuredQuery: {
+        from: [{ collectionId: collection }],
+        where: { fieldFilter: { field: { fieldPath: field }, op: 'EQUAL', value: { stringValue: value } } },
+        limit: 100,
+      },
+    }),
+  })
+  if (!res.ok) throw new Error(`firestore query ${collection}: ${res.status} ${await res.text()}`)
+  return (await res.json()).filter((r) => r.document)
+    .map((r) => ({ __name: r.document.name, ...fromFields(r.document.fields || {}) }))
+}
+
 async function firestoreDeleteAll(env, names) {
   for (let i = 0; i < names.length; i += 450) {
     const res = await fetch(`${docsBase(env)}:commit`, {
@@ -375,16 +521,21 @@ async function firestoreDeleteAll(env, names) {
   }
 }
 
+function fromValue(v) {
+  if ('stringValue' in v) return v.stringValue
+  if ('booleanValue' in v) return v.booleanValue
+  if ('timestampValue' in v) return v.timestampValue
+  if ('integerValue' in v) return Number(v.integerValue)
+  if ('doubleValue' in v) return v.doubleValue
+  if ('nullValue' in v) return null
+  if ('arrayValue' in v) return (v.arrayValue.values || []).map(fromValue)
+  if ('mapValue' in v) return fromFields(v.mapValue.fields || {})
+  return undefined
+}
+
 function fromFields(fields) {
   const out = {}
-  for (const [k, v] of Object.entries(fields)) {
-    if ('stringValue' in v) out[k] = v.stringValue
-    else if ('booleanValue' in v) out[k] = v.booleanValue
-    else if ('timestampValue' in v) out[k] = v.timestampValue
-    else if ('integerValue' in v) out[k] = Number(v.integerValue)
-    else if ('doubleValue' in v) out[k] = v.doubleValue
-    else if ('nullValue' in v) out[k] = null
-  }
+  for (const [k, v] of Object.entries(fields)) out[k] = fromValue(v)
   return out
 }
 

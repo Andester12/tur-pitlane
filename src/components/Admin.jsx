@@ -9,6 +9,7 @@ import { getPosition, metersPerDegLng } from '../lib/geo'
 import { queueAttendanceSync, syncAttendanceSheet } from '../lib/attendanceSheet'
 import { ROLES, roleLabel, roleOf } from '../lib/roles'
 import { useMembers } from '../lib/members'
+import { unsubscribeMember } from '../lib/notifications'
 
 export { useMembers }
 
@@ -215,6 +216,7 @@ function MembersPanel({ me, users }) {
       })
       batch.delete(doc(db, 'users', u.uid))
       await batch.commit()
+      unsubscribeMember(u.uid)
       setEditing(null)
     })
   }

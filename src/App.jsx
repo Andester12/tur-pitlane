@@ -14,6 +14,9 @@ import TaskManager from './components/TaskManager'
 import AttendancePage from './components/AttendancePage'
 import Admin from './components/Admin'
 import Profile from './components/Profile'
+import Bom from './components/Bom'
+import Vendors from './components/Vendors'
+import TiChecklist from './components/TiChecklist'
 import { useRoute } from './lib/route'
 
 export default function App() {
@@ -47,15 +50,15 @@ export default function App() {
   }, [user])
 
   useEffect(() => {
-    if (profile) refreshNotifications()
-  }, [profile?.id])
+    if (profile) refreshNotifications(profile.domain)
+  }, [profile?.id, profile?.domain])
 
   if (user === undefined || (user && profile === undefined)) {
     return <div className="splash"><Logo /></div>
   }
   if (!user) return <SignIn error={authError} />
   if (!profile) return <Onboarding user={user} />
-  if (askPermissions) return <Permissions onDone={() => setAskPermissions(false)} />
+  if (askPermissions) return <Permissions domain={profile.domain} onDone={() => setAskPermissions(false)} />
 
   const isAdmin = profile.isAdmin === true || user.email === OWNER_EMAIL
   const me = { ...profile, uid: user.uid, isAdmin }
@@ -63,6 +66,9 @@ export default function App() {
   const pages = {
     tasks: () => <TaskManager me={me} />,
     attendance: () => <AttendancePage me={me} />,
+    bom: () => <Bom me={me} />,
+    vendors: () => <Vendors me={me} />,
+    ti: () => <TiChecklist me={me} />,
     admin: isAdmin ? () => <Admin me={me} /> : null,
     profile: () => <Profile me={me} user={user} />,
   }

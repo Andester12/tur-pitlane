@@ -21,7 +21,7 @@ export default function Profile({ me, user }) {
         </div>
       </section>
 
-      <Notifications />
+      <Notifications domain={me.domain} />
 
       <section className="card">
         <InstallHint />
@@ -33,7 +33,7 @@ export default function Profile({ me, user }) {
   )
 }
 
-function Notifications() {
+function Notifications({ domain }) {
   const [state, setState] = useState('loading')
   const [error, setError] = useState('')
 
@@ -42,7 +42,7 @@ function Notifications() {
   async function enable() {
     setError('')
     try {
-      setState(await enableNotifications())
+      setState(await enableNotifications(domain))
     } catch (err) {
       setError(err.message)
     }

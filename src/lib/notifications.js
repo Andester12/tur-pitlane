@@ -34,40 +34,49 @@ export async function callWorker(path, body) {
   return res.json().catch(() => ({}))
 }
 
-// Gets this device's push token and subscribes it to the "workshop" topic.
-async function registerDevice() {
+// Gets this device's push token and registers it with the worker, which subscribes it to
+// the workshop, its domain and personal topics. Re-registers when the token or domain changes.
+async function registerDevice(domain = '') {
   const registration = await navigator.serviceWorker.ready
   const messaging = getMessaging(app)
   const token = await getToken(messaging, { vapidKey: VAPID_KEY, serviceWorkerRegistration: registration })
   if (!token) throw new Error('Could not get a notification token.')
-  if (localStorageGet(SUBSCRIBED_KEY) !== token) {
+  const key = `${token}|${auth.currentUser?.uid}|${domain}`
+  if (localStorageGet(SUBSCRIBED_KEY) !== key) {
     await callWorker('/subscribe', { token })
-    localStorageSet(SUBSCRIBED_KEY, token)
+    localStorageSet(SUBSCRIBED_KEY, key)
   }
 }
 
 // Must be called from a button tap (iOS requires a user gesture).
-export async function enableNotifications() {
+export async function enableNotifications(domain) {
   const permission = await Notification.requestPermission()
   if (permission !== 'granted') return permission
-  await registerDevice()
+  await registerDevice(domain)
   return 'granted'
 }
 
-// On app start: refresh the token silently if permission was already given.
-export async function refreshNotifications() {
+// On app start (and after a domain change): refresh silently if permission was already given.
+export async function refreshNotifications(domain) {
   try {
-    if ((await notificationState()) === 'granted') await registerDevice()
+    if ((await notificationState()) === 'granted') await registerDevice(domain)
   } catch (err) {
     console.warn('Notification refresh failed', err)
   }
 }
 
-// Ask the worker to tell everyone the new workshop status. Never blocks the UI.
-export function announceWorkshopChange() {
+// Fire-and-forget calls to the worker; they never block the UI.
+const quietly = (path, body) => {
   if (!WORKER_URL) return
-  callWorker('/notify').catch((err) => console.warn('Notify failed', err))
+  callWorker(path, body).catch((err) => console.warn(`${path} failed`, err))
 }
+
+// Tell everyone the new workshop status.
+export const announceWorkshopChange = () => quietly('/notify')
+// Notify the tagged domains / assignees about a new or changed task.
+export const announceTask = (taskId) => quietly('/notify-task', { taskId })
+// Stop notifications to a removed member's devices (admins only).
+export const unsubscribeMember = (uid) => quietly('/unsubscribe-user', { uid })
 
 function localStorageGet(k) {
   try { return localStorage.getItem(k) } catch { return null }

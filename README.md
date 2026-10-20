@@ -1,6 +1,7 @@
 # TUR Pitlane
 
-Team app for TUR: workshop OPEN/CLOSED status, a shared checklist and location-based attendance.
+Team app for TUR: workshop OPEN/CLOSED status, task manager with a build tracker, location-based attendance,
+targeted notifications, BOM & procurement, vendor contacts and the SUPRA SAEINDIA 2026 TI checklist.
 It's a PWA (installable web app) for Android and iPhone, and it runs entirely on free plans.
 
 | Part | Service |
@@ -86,6 +87,21 @@ One-time setup:
    e.g. `firebase-adminsdk-xxxxx@tur-pitlane.iam.gserviceaccount.com`) as **Editor**.
 3. Enable the Google Sheets API: https://console.cloud.google.com/apis/library/sheets.googleapis.com?project=tur-pitlane
 4. In `worker/`, run `npx wrangler secret put SHEET_ID` (paste the ID), then `npx wrangler deploy`.
+
+## Notifications
+
+Devices register with the Worker, which subscribes them to FCM topics `workshop` (everyone), `domain-<Domain>`
+and `user-<uid>`, and records them in the `devices` collection (Worker-only). Pushes:
+- Workshop open/closed → everyone
+- Interdomain, High or Safety Critical tasks → the tagged domains
+- Assigned tasks → the assignees
+
+Every push is also written to `feed`, which the 🔔 bell shows (last 30 days). Removing a member unsubscribes their devices.
+
+## TI checklist
+
+`src/data/tiChecklist.js` holds the SUPRA SAEINDIA 2026 ICV handbook, condensed ([EV ONLY] items left out).
+Results live in Firestore `ti/{itemId}`, so don't renumber existing items when editing the list.
 
 ## Updating later
 

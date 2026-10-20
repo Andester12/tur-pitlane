@@ -44,9 +44,10 @@ service cloud.firestore {
       allow update: if signedIn() && (
         // Members can change their own name / photo / domain — never their admin flag.
         (request.auth.uid == uid
-          && changed().hasOnly(['name', 'photoURL', 'domain'])
+          && changed().hasOnly(['name', 'photoURL', 'domain', 'feedSeenAt'])
           && str(request.resource.data.name, 80)
-          && validDomain(request.resource.data.domain))
+          && validDomain(request.resource.data.domain)
+          && (!('feedSeenAt' in changed()) || request.resource.data.feedSeenAt == request.time))
         ||
         // Admins can change anyone's domain and role. Every role except 'member' has admin powers.
         // The owner's role can never change.
@@ -265,6 +266,96 @@ service cloud.firestore {
       allow get: if isAdmin() || (isMember() && id.split('_')[1] == request.auth.uid);
       allow list: if isAdmin();
       allow create: if (isMember() && selfCheckIn(id)) || (isAdmin() && manualEntry(id));
+      allow delete: if isAdmin();
+    }
+      // ---------- notifications ----------
+    // feed: in-app notification list, written only by the Worker. devices: Worker-only (no client access).
+    match /feed/{id} {
+      allow read: if isMember();
+    }
+
+    // ---------- BOM & procurement ----------
+    // { name, spec, domain, vendorId, vendorName, status, cost, invoiceUrl, notes,
+    //   createdByUid, createdByName, createdAt, updatedByName, updatedAt }
+    function partValid(d) {
+      return str(d.name, 120)
+        && d.spec is string && d.spec.size() <= 200
+        && validDomain(d.domain)
+        && d.vendorId is string && d.vendorId.size() <= 40
+        && d.vendorName is string && d.vendorName.size() <= 120
+        && d.status in ['pending', 'ordered', 'transit', 'delivered']
+        && (d.cost == null || (d.cost is number && d.cost >= 0 && d.cost < 100000000))
+        && d.invoiceUrl is string && d.invoiceUrl.size() <= 500
+        && (d.invoiceUrl == '' || d.invoiceUrl.matches('^https?://.*'))
+        && d.notes is string && d.notes.size() <= 1000
+        && str(d.updatedByName, 80)
+        && d.updatedAt == request.time;
+    }
+    function partKeys() {
+      return ['name', 'spec', 'domain', 'vendorId', 'vendorName', 'status', 'cost', 'invoiceUrl', 'notes',
+              'createdByUid', 'createdByName', 'createdAt', 'updatedByName', 'updatedAt'];
+    }
+    match /parts/{id} {
+      allow read: if isMember();
+      allow create: if isMember()
+        && request.resource.data.keys().hasOnly(partKeys())
+        && partValid(request.resource.data)
+        && request.resource.data.createdByUid == request.auth.uid
+        && str(request.resource.data.createdByName, 80)
+        && request.resource.data.createdAt == request.time;
+      allow update: if isMember()
+        && changed().hasOnly(['name', 'spec', 'domain', 'vendorId', 'vendorName', 'status', 'cost', 'invoiceUrl',
+                              'notes', 'updatedByName', 'updatedAt'])
+        && partValid(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
+    // ---------- vendors ----------
+    // { name, speciality, phone, email, website, notes, updatedByName, updatedAt } — editable by admin-level roles.
+    match /vendors/{id} {
+      allow read: if isMember();
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly(['name', 'speciality', 'phone', 'email', 'website', 'notes',
+                                                 'updatedByName', 'updatedAt'])
+        && str(request.resource.data.name, 120)
+        && request.resource.data.speciality is string && request.resource.data.speciality.size() <= 120
+        && request.resource.data.phone is string && request.resource.data.phone.size() <= 40
+        && request.resource.data.email is string && request.resource.data.email.size() <= 120
+        && request.resource.data.website is string && request.resource.data.website.size() <= 300
+        && request.resource.data.notes is string && request.resource.data.notes.size() <= 1000
+        && str(request.resource.data.updatedByName, 80)
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if isAdmin();
+    }
+
+    // ---------- TI checklist ----------
+    // ti/{itemId}: { status, note, byUid, byName, at, locked, lockedByName, lockedAt }
+    // Anyone can mark Pass / Fail / Needs adjustment on an unlocked item; admin-level roles lock / unlock.
+    function tiStatusValid(d) {
+      return d.status in ['pass', 'fail', 'adjust', '']
+        && d.note is string && d.note.size() <= 300
+        && d.byUid == request.auth.uid
+        && str(d.byName, 80)
+        && d.at == request.time;
+    }
+    match /ti/{itemId} {
+      allow read: if isMember();
+      allow create: if isMember()
+        && itemId.matches('^[a-z]+-[0-9]+$')
+        && request.resource.data.keys().hasOnly(['status', 'note', 'byUid', 'byName', 'at', 'locked', 'lockedByName', 'lockedAt'])
+        && tiStatusValid(request.resource.data)
+        && request.resource.data.locked == false;
+      allow update: if isMember() && (
+        (changed().hasOnly(['status', 'note', 'byUid', 'byName', 'at'])
+          && tiStatusValid(request.resource.data)
+          && (resource.data.locked != true || isAdmin()))
+        ||
+        (isAdmin()
+          && changed().hasOnly(['locked', 'lockedByName', 'lockedAt'])
+          && request.resource.data.locked is bool
+          && (request.resource.data.locked == false || (str(request.resource.data.lockedByName, 80)
+                                                        && request.resource.data.lockedAt == request.time)))
+      );
       allow delete: if isAdmin();
     }
   }

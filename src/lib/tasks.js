@@ -4,6 +4,7 @@ import {
 } from 'firebase/firestore'
 import { db } from '../firebase'
 import { ALL_DOMAINS, DOMAINS } from '../config'
+import { announceTask } from './notifications'
 
 export const PRIORITIES = [
   { id: 'critical', label: 'Safety Critical', rank: 0 },
@@ -103,8 +104,8 @@ function fields(form) {
   }
 }
 
-export function createTask(form, me) {
-  return addDoc(collection(db, 'tasks'), {
+export async function createTask(form, me) {
+  const ref = await addDoc(collection(db, 'tasks'), {
     ...fields(form),
     acks: {},
     createdByUid: me.uid,
@@ -115,13 +116,17 @@ export function createTask(form, me) {
     doneByName: null,
     doneAt: null,
   })
+  announceTask(ref.id)
+  return ref
 }
 
-export function updateTask(task, form) {
+export async function updateTask(task, form) {
   const next = fields(form)
   // Changing the domains restarts acknowledgements.
   const sameDomains = next.domains.join() === task.domains.join()
-  return updateDoc(doc(db, 'tasks', task.id), { ...next, acks: sameDomains ? task.acks : {} })
+  await updateDoc(doc(db, 'tasks', task.id), { ...next, acks: sameDomains ? task.acks : {} })
+  // The worker only re-notifies if priority, domains or assignees changed.
+  announceTask(task.id)
 }
 
 export function setDone(task, me, done) {

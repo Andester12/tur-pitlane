@@ -1,5 +1,5 @@
 // TUR Pitlane service worker: offline app shell + push notifications.
-const CACHE = 'pitlane-v1'
+const CACHE = 'pitlane-v2'
 
 self.addEventListener('install', () => self.skipWaiting())
 
@@ -65,7 +65,11 @@ self.addEventListener('notificationclick', (event) => {
   event.waitUntil((async () => {
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
     const existing = windows.find((w) => new URL(w.url).origin === self.location.origin)
-    if (existing) return existing.focus()
+    if (existing) {
+      // Open the page the notification is about (e.g. Task Manager) in the already-open app.
+      if (url.includes('#') && existing.navigate) await existing.navigate(url).catch(() => {})
+      return existing.focus()
+    }
     return self.clients.openWindow(url)
   })())
 })
