@@ -27,7 +27,8 @@ service cloud.firestore {
     // ---------- users ----------
     // { name, email, photoURL, domain, isAdmin, createdAt }
     match /users/{uid} {
-      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      // Team members can see each other (for assigning tasks); outsiders only see themselves.
+      allow read: if signedIn() && (request.auth.uid == uid || isMember());
 
       // Join: pick a domain. Only the owner account may start as admin.
       allow create: if signedIn() && request.auth.uid == uid
@@ -118,16 +119,41 @@ service cloud.firestore {
         && getAfter(/databases/$(database)/documents/workshop/status).data.open == request.resource.data.open;
     }
 
-    // ---------- checklist ----------
-    // { title, domain, createdByUid, createdByName, createdAt, done, doneByUid, doneByName, doneAt }
+    // ---------- tasks ----------
+    // { title, description, domains[], interdomain, assigneeIds[], assigneeNames[], priority, dependsOn[],
+    //   acks{uid: name}, createdByUid, createdByName, createdAt, done, doneByUid, doneByName, doneAt }
+    // Older tasks may still have a single `domain` field until an admin's app upgrades them.
+    function taskFieldsValid(d) {
+      return str(d.title, 200)
+        && d.description is string && d.description.size() <= 4000
+        && d.domains is list && d.domains.size() >= 1 && d.domains.size() <= 5
+        && d.domains.hasOnly(domains())
+        && d.interdomain == (d.domains.size() >= 2)
+        && d.assigneeIds is list && d.assigneeIds.size() <= 20
+        && d.assigneeNames is list && d.assigneeNames.size() == d.assigneeIds.size()
+        && d.priority in ['low', 'medium', 'high', 'critical']
+        && d.dependsOn is list && d.dependsOn.size() <= 5
+        && d.acks is map;
+    }
+    function taskPath(id) { return /databases/$(database)/documents/tasks/$(id); }
+    // A dependency counts as done if it is completed or no longer exists.
+    function depDone(deps, i) {
+      return deps.size() <= i || !exists(taskPath(deps[i])) || get(taskPath(deps[i])).data.done == true;
+    }
+    function depsDone() {
+      let deps = resource.data.get('dependsOn', []);
+      return depDone(deps, 0) && depDone(deps, 1) && depDone(deps, 2) && depDone(deps, 3) && depDone(deps, 4);
+    }
+
     match /tasks/{id} {
       allow read: if isMember();
 
       allow create: if isMember()
-        && request.resource.data.keys().hasOnly(['title', 'domain', 'createdByUid', 'createdByName', 'createdAt',
-                                                 'done', 'doneByUid', 'doneByName', 'doneAt'])
-        && str(request.resource.data.title, 200)
-        && (validDomain(request.resource.data.domain) || request.resource.data.domain == 'All domains')
+        && request.resource.data.keys().hasOnly(['title', 'description', 'domains', 'interdomain', 'assigneeIds',
+             'assigneeNames', 'priority', 'dependsOn', 'acks', 'createdByUid', 'createdByName', 'createdAt',
+             'done', 'doneByUid', 'doneByName', 'doneAt'])
+        && taskFieldsValid(request.resource.data)
+        && request.resource.data.acks.size() == 0
         && request.resource.data.createdByUid == request.auth.uid
         && str(request.resource.data.createdByName, 80)
         && request.resource.data.createdAt == request.time
@@ -136,22 +162,35 @@ service cloud.firestore {
         && request.resource.data.doneByName == null
         && request.resource.data.doneAt == null;
 
-      // Anyone can tick / untick.
-      allow update: if isMember()
-        && changed().hasOnly(['done', 'doneByUid', 'doneByName', 'doneAt'])
-        && (
-          (request.resource.data.done == true
-            && request.resource.data.doneByUid == request.auth.uid
-            && str(request.resource.data.doneByName, 80)
-            && request.resource.data.doneAt == request.time)
-          ||
-          (request.resource.data.done == false
-            && request.resource.data.doneByUid == null
-            && request.resource.data.doneByName == null
-            && request.resource.data.doneAt == null)
-        );
+      allow update: if isMember() && (
+        // Anyone can tick / untick. Ticking needs every dependency to be done first.
+        (changed().hasOnly(['done', 'doneByUid', 'doneByName', 'doneAt'])
+          && (
+            (request.resource.data.done == true
+              && request.resource.data.doneByUid == request.auth.uid
+              && str(request.resource.data.doneByName, 80)
+              && request.resource.data.doneAt == request.time
+              && depsDone())
+            ||
+            (request.resource.data.done == false
+              && request.resource.data.doneByUid == null
+              && request.resource.data.doneByName == null
+              && request.resource.data.doneAt == null)
+          ))
+        ||
+        // Acknowledge an interdomain task: add only yourself to `acks`.
+        (changed().hasOnly(['acks'])
+          && request.resource.data.acks.diff(resource.data.get('acks', {})).affectedKeys().hasOnly([request.auth.uid])
+          && str(request.resource.data.acks[request.auth.uid], 80))
+        ||
+        // Edit details: the creator or any admin-level role.
+        ((isAdmin() || resource.data.createdByUid == request.auth.uid)
+          && changed().hasOnly(['title', 'description', 'domains', 'interdomain', 'assigneeIds', 'assigneeNames',
+                                'priority', 'dependsOn', 'acks'])
+          && taskFieldsValid(request.resource.data))
+      );
 
-      // Only admins can delete unfinished tasks. Finished ones are auto-cleared after 7 days.
+      // Only admin-level roles can delete unfinished tasks. Completed tasks are kept for the build tracker.
       allow delete: if isAdmin() || (isMember() && resource.data.done == true);
     }
 

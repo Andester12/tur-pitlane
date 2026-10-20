@@ -1,1 +1,13 @@
-{ "indexes": [], "fieldOverrides": [] }
+{
+  "indexes": [
+    {
+      "collectionGroup": "tasks",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "domains", "arrayConfig": "CONTAINS" },
+        { "fieldPath": "done", "order": "ASCENDING" }
+      ]
+    }
+  ],
+  "fieldOverrides": []
+}

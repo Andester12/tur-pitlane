@@ -12,6 +12,6 @@ APP_URL = "https://tur-pitlane.web.app/"
 OWNER_EMAIL = "owner@example.com"
 # SHEET_ID is a secret: npx wrangler secret put SHEET_ID
 
-# Daily at 03:00 UTC: cleanup (workshop log > 30 days, completed tasks > 7 days) + attendance sheet re-sync.
+# Daily at 03:00 UTC: trim workshop log (> 30 days) + attendance sheet re-sync.
 [triggers]
 crons = ["0 3 * * *"]

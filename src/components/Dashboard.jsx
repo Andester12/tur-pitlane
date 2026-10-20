@@ -1,24 +1,12 @@
-import { useEffect, useState } from 'react'
-import { collection, onSnapshot, orderBy, query } from 'firebase/firestore'
-import { db } from '../firebase'
-import { ALL_DOMAINS } from '../config'
 import { fmtDateTime } from '../lib/dates'
 import { roleLabel } from '../lib/roles'
+import { isMine, needsMyAck, useActiveTasks } from '../lib/tasks'
+import CarTracker from './CarTracker'
 import Icon from './Icon'
 import MarkPresent from './MarkPresent'
 import { newTask, openWorkshop } from './Layout'
+import { PriorityBadge } from './TaskManager'
 import { useWorkshopStatus, WorkshopLogCard } from './Workshop'
-
-function useTasks() {
-  const [tasks, setTasks] = useState([])
-  const [error, setError] = useState('')
-  useEffect(() => onSnapshot(
-    query(collection(db, 'tasks'), orderBy('createdAt', 'desc')),
-    (snap) => setTasks(snap.docs.map((d) => ({ id: d.id, ...d.data() }))),
-    (err) => setError(err.message),
-  ), [])
-  return [tasks, error]
-}
 
 function greeting() {
   const h = new Date().getHours()
@@ -26,10 +14,14 @@ function greeting() {
 }
 
 export default function Dashboard({ me }) {
-  const [tasks, error] = useTasks()
+  const [tasks, error] = useActiveTasks()
   const status = useWorkshopStatus()
-  const open = tasks.filter((t) => !t.done)
-  const mine = open.filter((t) => t.domain === me.domain || t.domain === ALL_DOMAINS)
+  const list = tasks || []
+  const open = list.filter((t) => !t.done)
+  const mine = open.filter((t) => isMine(t, me))
+  const acks = open.filter((t) => needsMyAck(t, me))
+  // Changes whenever a task is added, completed or removed, so the tracker re-counts.
+  const version = list.map((t) => `${t.id}${t.done ? 1 : 0}`).join()
 
   return (
     <div className="grid grid-dash">
@@ -46,24 +38,33 @@ export default function Dashboard({ me }) {
           </button>
           <a className="stat" href="#/tasks">
             <span className="stat-label">Open tasks</span>
-            <span className="stat-value">{open.length}</span>
+            <span className="stat-value">{tasks ? open.length : '…'}</span>
           </a>
           <a className="stat" href="#/tasks">
-            <span className="stat-label">{me.domain}</span>
-            <span className="stat-value">{mine.length}</span>
+            <span className="stat-label">Yours</span>
+            <span className="stat-value">{tasks ? mine.length : '…'}</span>
           </a>
         </div>
       </section>
 
+      {acks.length > 0 && (
+        <a className="ack-banner span-all" href="#/tasks">
+          <Icon name="bell" size={18} /> {acks.length} interdomain task{acks.length > 1 ? 's need' : ' needs'} your acknowledgement
+          <Icon name="chevron" size={16} />
+        </a>
+      )}
+
+      <CarTracker version={version} />
+
       <MarkPresent me={me} />
-      <TasksGlimpse tasks={mine} error={error} me={me} />
+      <TasksGlimpse tasks={mine} loading={!tasks} error={error} me={me} />
       <WorkshopLogCard onOpen={openWorkshop} />
     </div>
   )
 }
 
-// A peek at the open tasks for my domain; the full list lives in Task Manager.
-function TasksGlimpse({ tasks, error, me }) {
+// A peek at my open tasks (my domain or assigned to me); the full list is in Task Manager.
+function TasksGlimpse({ tasks, loading, error, me }) {
   const shown = tasks.slice(0, 5)
   return (
     <section className="card">
@@ -72,30 +73,30 @@ function TasksGlimpse({ tasks, error, me }) {
         <a className="link-btn" href="#/tasks">Task Manager <Icon name="chevron" size={14} /></a>
       </div>
       {error && <p className="error">{error}</p>}
-      {shown.length === 0 ? (
+      {loading ? <p className="muted small">Loading…</p> : shown.length === 0 ? (
         <div className="empty-state">
-          <p className="muted small">Nothing open for {me.domain}.</p>
+          <p className="muted small">Nothing open for you.</p>
           <button className="btn btn-small" onClick={newTask}><Icon name="plus" size={16} /> Add a task</button>
         </div>
       ) : (
         <ul className="glimpse">
           {shown.map((t) => (
-            <li key={t.id}>
-              <span className="glimpse-box" />
+            <li key={t.id} className={t.priority === 'critical' ? 'critical' : ''}>
+              <span className={`glimpse-box prio-box-${t.priority}`} />
               <div className="task-body">
                 <div className="task-title">{t.title}</div>
                 <div className="task-meta">
-                  <span className={`tag ${t.domain === ALL_DOMAINS ? 'tag-all' : ''}`}>{t.domain}</span>
-                  {t.createdByName} · {fmtDateTime(t.createdAt)}
+                  <PriorityBadge p={t.priority} />
+                  {t.interdomain && <span className="badge badge-inter">Interdomain</span>}
+                  {t.assigneeIds.includes(me.uid) ? <span>Assigned to you</span> : <span>{t.domains.join(', ')}</span>}
+                  <span className="faint">· {fmtDateTime(t.createdAt)}</span>
                 </div>
               </div>
             </li>
           ))}
         </ul>
       )}
-      {tasks.length > shown.length && (
-        <a className="link-btn" href="#/tasks">+{tasks.length - shown.length} more</a>
-      )}
+      {tasks.length > shown.length && <a className="link-btn" href="#/tasks">+{tasks.length - shown.length} more</a>}
     </section>
   )
 }

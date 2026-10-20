@@ -10,7 +10,7 @@ import Onboarding from './components/Onboarding'
 import Permissions, { permissionsAsked } from './components/Permissions'
 import Layout from './components/Layout'
 import Dashboard from './components/Dashboard'
-import Checklist from './components/Checklist'
+import TaskManager from './components/TaskManager'
 import AttendancePage from './components/AttendancePage'
 import Admin from './components/Admin'
 import Profile from './components/Profile'
@@ -61,7 +61,7 @@ export default function App() {
   const me = { ...profile, uid: user.uid, isAdmin }
 
   const pages = {
-    tasks: () => <Checklist me={me} />,
+    tasks: () => <TaskManager me={me} />,
     attendance: () => <AttendancePage me={me} />,
     admin: isAdmin ? () => <Admin me={me} /> : null,
     profile: () => <Profile me={me} user={user} />,

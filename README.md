@@ -97,5 +97,6 @@ One-time setup:
 
 - Only the owner starts as admin. Admins can make other members admins or remove their admin rights. The owner can't be demoted.
 - Anyone can open or close the workshop. Every change is logged, and the log keeps 30 days.
-- Anyone can add or complete tasks. Only admins can delete unfinished tasks. Completed tasks are cleared after 7 days.
+- Anyone can add or complete tasks; the creator or an admin-level role can edit them. Only admin-level roles can delete unfinished tasks. Completed tasks leave the list after 7 days but are kept for the build tracker.
+- Tasks can have several domains (2+ = Interdomain, which members of those domains acknowledge), assignees, a priority and up to 5 dependencies that must be done first.
 - Attendance is once per day, and only within the radius set by an admin. The distance is checked again by the server rules. Only admins see attendance and can mark people present or absent.

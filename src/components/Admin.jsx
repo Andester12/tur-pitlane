@@ -8,17 +8,9 @@ import { todayStr, fmtTime, fmtDateTime } from '../lib/dates'
 import { getPosition, metersPerDegLng } from '../lib/geo'
 import { queueAttendanceSync, syncAttendanceSheet } from '../lib/attendanceSheet'
 import { ROLES, roleLabel, roleOf } from '../lib/roles'
+import { useMembers } from '../lib/members'
 
-export function useMembers() {
-  const [users, setUsers] = useState([])
-  const [error, setError] = useState('')
-  useEffect(() => onSnapshot(
-    query(collection(db, 'users'), orderBy('name')),
-    (snap) => setUsers(snap.docs.map((d) => ({ uid: d.id, ...d.data() }))),
-    (err) => setError(err.message),
-  ), [])
-  return [users, error]
-}
+export { useMembers }
 
 export default function Admin({ me }) {
   const [users, error] = useMembers()

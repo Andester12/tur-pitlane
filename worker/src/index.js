@@ -3,7 +3,7 @@
 //  POST /subscribe  { token }   subscribe a device to workshop notifications
 //  POST /notify                  tell everyone the current workshop status
 //  POST /sync-attendance { month? }  rebuild that month's tab in the attendance Google Sheet
-//  daily cron                    delete old workshop log entries + completed tasks, re-sync the sheet
+//  daily cron                    delete old workshop log entries, re-sync the attendance sheet
 //
 // Secrets / vars (see wrangler.toml):
 //  SERVICE_ACCOUNT   Firebase service-account JSON (secret, set with `wrangler secret put`)
@@ -15,7 +15,6 @@
 
 const TOPIC = 'workshop'
 const LOG_RETENTION_DAYS = 30
-const DONE_TASK_RETENTION_DAYS = 7
 const NOTIFY_WINDOW_MS = 2 * 60 * 1000
 
 export default {
@@ -200,15 +199,12 @@ async function sheetsWrite(env, tab, values) {
 }
 
 async function cleanup(env) {
+  // Completed tasks are kept (the build tracker counts them); only the workshop log is trimmed.
   const day = 24 * 60 * 60 * 1000
   const logCutoff = new Date(Date.now() - LOG_RETENTION_DAYS * day).toISOString()
-  const taskCutoff = new Date(Date.now() - DONE_TASK_RETENTION_DAYS * day).toISOString()
-
   const oldLogs = await firestoreQueryNames(env, 'workshopLog', 'at', logCutoff)
-  // doneAt is only a timestamp on completed tasks (null otherwise), so this only matches finished tasks.
-  const oldTasks = await firestoreQueryNames(env, 'tasks', 'doneAt', taskCutoff)
-  await firestoreDeleteAll(env, [...oldLogs, ...oldTasks])
-  console.log(`cleanup: removed ${oldLogs.length} log entries, ${oldTasks.length} completed tasks`)
+  await firestoreDeleteAll(env, oldLogs)
+  console.log(`cleanup: removed ${oldLogs.length} log entries`)
 }
 
 // ---------------------------------------------------------------- Firebase ID token check
