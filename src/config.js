@@ -1,0 +1,21 @@
+// Public Firebase web config — safe to ship in the app.
+export const firebaseConfig = {
+  apiKey: 'AIzaSyAQnOzM9AsCh9usFVNDTwEf-pu611g5CO4',
+  authDomain: 'tur-pitlane.firebaseapp.com',
+  projectId: 'tur-pitlane',
+  storageBucket: 'tur-pitlane.firebasestorage.app',
+  messagingSenderId: '83631604596',
+  appId: '1:83631604596:web:576fa3fcee1195248b6221',
+}
+
+// Public Web Push (VAPID) key from Firebase → Cloud Messaging.
+export const VAPID_KEY =
+  'BJwU5BGhaXMqS7Fb0OnZ1p814eTASWX2ch9yUTMnY1SlfVvCP9rMcm1oSZIS2wXL9myduIJCqAPNPUHg0_M8tdE'
+
+// Cloudflare Worker that sends notifications. Set in .env.local after deploying the worker.
+export const WORKER_URL = (import.meta.env.VITE_WORKER_URL || '').replace(/\/$/, '')
+
+// Must match ownerEmail() in firestore.rules.
+export const OWNER_EMAIL = 'owner@example.com'
+
+export const DOMAINS = ['Powertrain', 'Suspension', 'Steering', 'Frames', 'Brakes']

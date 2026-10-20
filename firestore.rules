@@ -1,0 +1,188 @@
+rules_version = '2';
+
+// TUR Pitlane security rules.
+// These are what actually enforce who can do what — the app UI only hides buttons.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------- helpers ----------
+    function ownerEmail() { return 'owner@example.com'; }
+    function domains() { return ['Powertrain', 'Suspension', 'Steering', 'Frames', 'Brakes']; }
+
+    function signedIn() { return request.auth != null; }
+    function isOwner() {
+      return signedIn()
+        && request.auth.token.email == ownerEmail()
+        && request.auth.token.email_verified == true;
+    }
+    function userPath(uid) { return /databases/$(database)/documents/users/$(uid); }
+    function isMember() { return signedIn() && exists(userPath(request.auth.uid)); }
+    function me() { return get(userPath(request.auth.uid)).data; }
+    function isAdmin() { return isOwner() || (isMember() && me().isAdmin == true); }
+
+    function validDomain(d) { return d in domains(); }
+    function str(v, max) { return v is string && v.size() > 0 && v.size() <= max; }
+    function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+
+    // ---------- users ----------
+    // { name, email, photoURL, domain, isAdmin, createdAt }
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+
+      // Join: pick a domain. Only the owner account may start as admin.
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['name', 'email', 'photoURL', 'domain', 'isAdmin', 'createdAt'])
+        && str(request.resource.data.name, 80)
+        && request.resource.data.email == request.auth.token.email
+        && validDomain(request.resource.data.domain)
+        && request.resource.data.isAdmin == isOwner()
+        && request.resource.data.createdAt == request.time;
+
+      allow update: if signedIn() && (
+        // Members can change their own name / photo / domain — never their admin flag.
+        (request.auth.uid == uid
+          && changed().hasOnly(['name', 'photoURL', 'domain'])
+          && str(request.resource.data.name, 80)
+          && validDomain(request.resource.data.domain))
+        ||
+        // Admins can grant / remove admin. The owner can never be demoted.
+        (isAdmin()
+          && changed().hasOnly(['isAdmin'])
+          && request.resource.data.isAdmin is bool
+          && resource.data.email != ownerEmail())
+      );
+    }
+
+    // ---------- workshop open / closed ----------
+    // Anyone on the team can toggle it; every toggle must be written together with a log entry.
+    match /workshop/status {
+      allow read: if isMember();
+      allow create, update: if isMember()
+        && request.resource.data.keys().hasOnly(['open', 'updatedByUid', 'updatedByName', 'updatedAt'])
+        && request.resource.data.open is bool
+        && request.resource.data.updatedByUid == request.auth.uid
+        && str(request.resource.data.updatedByName, 80)
+        && request.resource.data.updatedAt == request.time;
+    }
+
+    // { open, byUid, byName, at } — entries older than 30 days are removed by the Worker's daily job.
+    match /workshopLog/{id} {
+      allow read: if isMember();
+      allow create: if isMember()
+        && request.resource.data.keys().hasOnly(['open', 'byUid', 'byName', 'at'])
+        && request.resource.data.open is bool
+        && request.resource.data.byUid == request.auth.uid
+        && str(request.resource.data.byName, 80)
+        && request.resource.data.at == request.time
+        // must be part of the same write that changes the status
+        && getAfter(/databases/$(database)/documents/workshop/status).data.updatedAt == request.time
+        && getAfter(/databases/$(database)/documents/workshop/status).data.open == request.resource.data.open;
+    }
+
+    // ---------- checklist ----------
+    // { title, domain, createdByUid, createdByName, createdAt, done, doneByUid, doneByName, doneAt }
+    match /tasks/{id} {
+      allow read: if isMember();
+
+      allow create: if isMember()
+        && request.resource.data.keys().hasOnly(['title', 'domain', 'createdByUid', 'createdByName', 'createdAt',
+                                                 'done', 'doneByUid', 'doneByName', 'doneAt'])
+        && str(request.resource.data.title, 200)
+        && validDomain(request.resource.data.domain)
+        && request.resource.data.createdByUid == request.auth.uid
+        && str(request.resource.data.createdByName, 80)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.done == false
+        && request.resource.data.doneByUid == null
+        && request.resource.data.doneByName == null
+        && request.resource.data.doneAt == null;
+
+      // Anyone can tick / untick.
+      allow update: if isMember()
+        && changed().hasOnly(['done', 'doneByUid', 'doneByName', 'doneAt'])
+        && (
+          (request.resource.data.done == true
+            && request.resource.data.doneByUid == request.auth.uid
+            && str(request.resource.data.doneByName, 80)
+            && request.resource.data.doneAt == request.time)
+          ||
+          (request.resource.data.done == false
+            && request.resource.data.doneByUid == null
+            && request.resource.data.doneByName == null
+            && request.resource.data.doneAt == null)
+        );
+
+      // Only admins can delete unfinished tasks. Finished ones are auto-cleared after 7 days.
+      allow delete: if isAdmin() || (isMember() && resource.data.done == true);
+    }
+
+    // ---------- workshop location (for attendance) ----------
+    // { lat, lng, radius, mPerDegLng, updatedAt, updatedByName }
+    match /config/workshop {
+      allow read: if isMember();
+      allow write: if isAdmin()
+        && request.resource.data.keys().hasOnly(['lat', 'lng', 'radius', 'mPerDegLng', 'updatedAt', 'updatedByName'])
+        && request.resource.data.lat is number
+        && request.resource.data.lng is number
+        && request.resource.data.mPerDegLng is number
+        && request.resource.data.radius is number
+        && request.resource.data.radius >= 20 && request.resource.data.radius <= 1000
+        && request.resource.data.updatedAt == request.time;
+    }
+
+    // ---------- attendance ----------
+    // Doc id: "<YYYY-MM-DD>_<uid>" so each person can only be present once per day.
+    // { uid, name, domain, date, at, lat, lng, accuracy, manual, markedByName }
+    function validDate(date) {
+      return date is string && date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+    // The date must be today (allowing for any timezone offset).
+    function isAroundToday(date) {
+      return math.abs(request.time.toMillis()
+        - timestamp.date(int(date[0:4]), int(date[5:7]), int(date[8:10])).toMillis()) <= 172800000;
+    }
+    function attendanceKeys() {
+      return ['uid', 'name', 'domain', 'date', 'at', 'lat', 'lng', 'accuracy', 'manual', 'markedByName'];
+    }
+    function selfCheckIn(id) {
+      let d = request.resource.data;
+      let cfg = get(/databases/$(database)/documents/config/workshop).data;
+      let dy = (d.lat - cfg.lat) * 111320.0;
+      let dx = (d.lng - cfg.lng) * cfg.mPerDegLng;
+      let profile = me();
+      return d.keys().hasOnly(attendanceKeys())
+        && d.uid == request.auth.uid
+        && validDate(d.date)
+        && id == d.date + '_' + request.auth.uid
+        && isAroundToday(d.date)
+        && d.at == request.time
+        && d.manual == false
+        && d.markedByName == null
+        && d.name == profile.name
+        && d.domain == profile.domain
+        && d.lat is number && d.lng is number && d.accuracy is number
+        // server-side distance check against the workshop location
+        && (dx * dx + dy * dy) <= cfg.radius * cfg.radius;
+    }
+    function manualEntry(id) {
+      let d = request.resource.data;
+      return d.keys().hasOnly(attendanceKeys())
+        && str(d.uid, 128)
+        && validDate(d.date)
+        && id == d.date + '_' + d.uid
+        && d.at == request.time
+        && d.manual == true
+        && str(d.markedByName, 80)
+        && str(d.name, 80)
+        && validDomain(d.domain);
+    }
+
+    match /attendance/{id} {
+      // Members may only look up their own record (the id ends in their uid), even before it exists.
+      allow get: if isAdmin() || (isMember() && id.split('_')[1] == request.auth.uid);
+      allow list: if isAdmin();
+      allow create: if (isMember() && selfCheckIn(id)) || (isAdmin() && manualEntry(id));
+      allow delete: if isAdmin();
+    }
+  }
+}

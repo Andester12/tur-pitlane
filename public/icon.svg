@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#111418"/>
+  <!-- chequered flag -->
+  <rect x="190" y="92" width="10" height="128" rx="4" fill="#ffffff"/>
+  <g fill="#ffffff">
+    <rect x="200" y="96" width="30" height="30"/><rect x="260" y="96" width="30" height="30"/>
+    <rect x="230" y="126" width="30" height="30"/><rect x="290" y="126" width="30" height="30"/>
+    <rect x="200" y="156" width="30" height="30"/><rect x="260" y="156" width="30" height="30"/>
+  </g>
+  <!-- TUR -->
+  <text x="256" y="338" text-anchor="middle" font-family="Arial Black, Arial, Helvetica, sans-serif"
+        font-weight="900" font-size="136" font-style="italic" fill="#ffffff">TUR</text>
+  <!-- speed stripes -->
+  <g transform="skewX(-18) translate(120 0)">
+    <rect x="60" y="364" width="300" height="22" rx="6" fill="#e10600"/>
+    <rect x="110" y="398" width="200" height="14" rx="5" fill="#e10600" opacity=".65"/>
+  </g>
+</svg>

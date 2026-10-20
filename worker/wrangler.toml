@@ -1,0 +1,15 @@
+name = "tur-pitlane-worker"
+main = "src/index.js"
+compatibility_date = "2026-10-01"
+
+# Free plan. The service-account key is NOT stored here; it is a secret:
+#   Get-Content "$HOME\Documents\secrets\<key-file>.json" -Raw | npx wrangler secret put SERVICE_ACCOUNT
+
+[vars]
+PROJECT_ID = "tur-pitlane"
+ALLOWED_ORIGINS = "https://tur-pitlane.web.app,https://tur-pitlane.firebaseapp.com,http://localhost:5173"
+APP_URL = "https://tur-pitlane.web.app/"
+
+# Daily cleanup at 03:00 UTC: workshop log > 30 days, completed tasks > 7 days.
+[triggers]
+crons = ["0 3 * * *"]
