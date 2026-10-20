@@ -36,7 +36,9 @@ service cloud.firestore {
         && request.resource.data.email == request.auth.token.email
         && validDomain(request.resource.data.domain)
         && request.resource.data.isAdmin == isOwner()
-        && request.resource.data.createdAt == request.time;
+        && request.resource.data.createdAt == request.time
+        // removed members can't rejoin until an admin restores them
+        && !exists(/databases/$(database)/documents/blocked/$(uid));
 
       allow update: if signedIn() && (
         // Members can change their own name / photo / domain — never their admin flag.
@@ -45,12 +47,45 @@ service cloud.firestore {
           && str(request.resource.data.name, 80)
           && validDomain(request.resource.data.domain))
         ||
-        // Admins can grant / remove admin. The owner can never be demoted.
+        // Admins can change anyone's domain and grant / remove admin. The owner can never be demoted.
         (isAdmin()
-          && changed().hasOnly(['isAdmin'])
+          && changed().hasOnly(['isAdmin', 'domain'])
           && request.resource.data.isAdmin is bool
-          && resource.data.email != ownerEmail())
+          && validDomain(request.resource.data.domain)
+          && (resource.data.email != ownerEmail() || request.resource.data.isAdmin == resource.data.isAdmin))
       );
+
+      // Admins can remove a member (never the owner); the same write must add them to /blocked.
+      allow delete: if isAdmin()
+        && resource.data.email != ownerEmail()
+        && existsAfter(/databases/$(database)/documents/blocked/$(uid));
+    }
+
+    // Removed members: { name, email, domain, removedByName, removedAt, rejoinRequestedAt? }
+    match /blocked/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow update: if signedIn() && (
+        // The removed member can ask to rejoin...
+        (request.auth.uid == uid
+          && changed().hasOnly(['rejoinRequestedAt'])
+          && request.resource.data.rejoinRequestedAt == request.time)
+        ||
+        // ...and an admin can deny the request.
+        (isAdmin()
+          && changed().hasOnly(['rejoinRequestedAt'])
+          && request.resource.data.rejoinRequestedAt == null)
+      );
+      allow create: if isAdmin()
+        && request.resource.data.keys().hasOnly(['name', 'email', 'domain', 'removedByName', 'removedAt'])
+        && str(request.resource.data.name, 80)
+        && request.resource.data.email is string
+        && request.resource.data.email != ownerEmail()
+        && request.resource.data.domain is string
+        && str(request.resource.data.removedByName, 80)
+        && request.resource.data.removedAt == request.time;
+      // Approve / restore: they can then join again.
+      allow delete: if isAdmin();
     }
 
     // ---------- workshop open / closed ----------

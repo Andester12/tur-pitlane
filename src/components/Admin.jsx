@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import {
-  collection, deleteDoc, doc, onSnapshot, orderBy, query, serverTimestamp, setDoc, updateDoc, where,
+  collection, deleteDoc, doc, onSnapshot, orderBy, query, serverTimestamp, setDoc, updateDoc, where, writeBatch,
 } from 'firebase/firestore'
 import { db } from '../firebase'
 import { DOMAINS, OWNER_EMAIL } from '../config'
@@ -177,6 +177,7 @@ function SheetPanel() {
 
 function MembersPanel({ me, users }) {
   const [search, setSearch] = useState('')
+  const [editing, setEditing] = useState(null)
   const [error, setError] = useState('')
 
   const shown = useMemo(() => {
@@ -184,15 +185,40 @@ function MembersPanel({ me, users }) {
     return s ? users.filter((u) => `${u.name} ${u.email} ${u.domain}`.toLowerCase().includes(s)) : users
   }, [users, search])
 
-  async function setAdmin(u, value) {
-    const msg = value ? `Make ${u.name} an admin?` : `Remove admin rights from ${u.name}?`
-    if (!confirm(msg)) return
+  async function run(action) {
     setError('')
     try {
-      await updateDoc(doc(db, 'users', u.uid), { isAdmin: value })
+      await action()
     } catch (err) {
       setError(err.message)
     }
+  }
+
+  const setAdmin = (u, value) => {
+    if (!confirm(value ? `Make ${u.name} an admin?` : `Remove admin rights from ${u.name}?`)) return
+    run(() => updateDoc(doc(db, 'users', u.uid), { isAdmin: value }))
+  }
+
+  const setDomain = (u, domain) => {
+    if (domain === u.domain || !confirm(`Move ${u.name} from ${u.domain} to ${domain}?`)) return
+    run(() => updateDoc(doc(db, 'users', u.uid), { domain }))
+  }
+
+  const remove = (u) => {
+    if (!confirm(`Remove ${u.name} from the team?\n\nThey lose access straight away and can't rejoin unless an admin restores them. Their past attendance is kept.`)) return
+    run(async () => {
+      const batch = writeBatch(db)
+      batch.set(doc(db, 'blocked', u.uid), {
+        name: u.name,
+        email: u.email,
+        domain: u.domain,
+        removedByName: me.name,
+        removedAt: serverTimestamp(),
+      })
+      batch.delete(doc(db, 'users', u.uid))
+      await batch.commit()
+      setEditing(null)
+    })
   }
 
   return (
@@ -203,23 +229,46 @@ function MembersPanel({ me, users }) {
       </div>
       <input className="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search name, email or domain" />
       {error && <p className="error">{error}</p>}
+      <RemovedMembers />
       <ul className="rows">
         {shown.map((u) => {
           const owner = u.email === OWNER_EMAIL
           const admin = owner || u.isAdmin
+          const open = editing === u.uid
           return (
-            <li key={u.uid}>
-              {u.photoURL ? <img className="avatar" src={u.photoURL} alt="" referrerPolicy="no-referrer" /> : <span className="avatar" />}
-              <div className="row-main">
-                <div>
-                  {u.name} {admin && <span className="badge">{owner ? 'Owner' : 'Admin'}</span>}
+            <li key={u.uid} className={open ? 'editing' : ''}>
+              <div className="row-line">
+                {u.photoURL ? <img className="avatar" src={u.photoURL} alt="" referrerPolicy="no-referrer" /> : <span className="avatar" />}
+                <div className="row-main">
+                  <div>
+                    {u.name} {admin && <span className="badge">{owner ? 'Owner' : 'Admin'}</span>}
+                  </div>
+                  <div className="muted tiny">{u.domain} · {u.email}</div>
                 </div>
-                <div className="muted tiny">{u.domain} · {u.email}</div>
+                <button className="btn btn-small" onClick={() => setEditing(open ? null : u.uid)}>
+                  {open ? 'Done' : 'Edit'}
+                </button>
               </div>
-              {!owner && (
-                admin
-                  ? <button className="btn btn-small" onClick={() => setAdmin(u, false)}>Remove admin</button>
-                  : <button className="btn btn-small" onClick={() => setAdmin(u, true)}>Make admin</button>
+
+              {open && (
+                <div className="member-edit">
+                  <label className="field">
+                    <span>Domain</span>
+                    <select value={u.domain} onChange={(e) => setDomain(u, e.target.value)}>
+                      {DOMAINS.map((d) => <option key={d}>{d}</option>)}
+                    </select>
+                  </label>
+                  {owner ? (
+                    <p className="muted tiny">The owner is always an admin and can't be removed.</p>
+                  ) : (
+                    <div className="btn-row">
+                      {admin
+                        ? <button className="btn btn-small" onClick={() => setAdmin(u, false)}>Remove admin</button>
+                        : <button className="btn btn-small" onClick={() => setAdmin(u, true)}>Make admin</button>}
+                      <button className="btn btn-small btn-danger" onClick={() => remove(u)}>Remove from team</button>
+                    </div>
+                  )}
+                </div>
               )}
             </li>
           )
@@ -229,8 +278,86 @@ function MembersPanel({ me, users }) {
   )
 }
 
+function RemovedMembers() {
+  const [removed, setRemoved] = useState([])
+  const [error, setError] = useState('')
+
+  useEffect(() => onSnapshot(
+    collection(db, 'blocked'),
+    (snap) => setRemoved(snap.docs.map((d) => ({ uid: d.id, ...d.data() }))),
+    (err) => setError(err.message),
+  ), [])
+
+  async function approve(u) {
+    if (!confirm(`Let ${u.name} join the team again?`)) return
+    try {
+      await deleteDoc(doc(db, 'blocked', u.uid))
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  async function deny(u) {
+    if (!confirm(`Deny ${u.name}'s request to rejoin?`)) return
+    try {
+      await updateDoc(doc(db, 'blocked', u.uid), { rejoinRequestedAt: null })
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
+  const requests = removed.filter((u) => u.rejoinRequestedAt)
+  const others = removed.filter((u) => !u.rejoinRequestedAt)
+  if (removed.length === 0 && !error) return null
+
+  const row = (u, actions) => (
+    <li key={u.uid}>
+      <div className="row-line">
+        <div className="row-main">
+          <div>{u.name}</div>
+          <div className="muted tiny">
+            {u.email} · removed by {u.removedByName} · {fmtDateTime(u.removedAt)}
+            {u.rejoinRequestedAt && <> · asked {fmtDateTime(u.rejoinRequestedAt)}</>}
+          </div>
+        </div>
+        {actions}
+      </div>
+    </li>
+  )
+
+  return (
+    <>
+      {error && <p className="error">{error}</p>}
+      {requests.length > 0 && (
+        <div className="requests">
+          <div className="requests-title">🙋 Rejoin requests ({requests.length})</div>
+          <ul className="rows">
+            {requests.map((u) => row(u, (
+              <div className="btn-row">
+                <button className="btn btn-small btn-success" onClick={() => approve(u)}>Approve</button>
+                <button className="btn btn-small" onClick={() => deny(u)}>Deny</button>
+              </div>
+            )))}
+          </ul>
+        </div>
+      )}
+      {others.length > 0 && (
+        <details className="settings">
+          <summary>Removed members ({others.length})</summary>
+          <ul className="rows">
+            {others.map((u) => row(u, <button className="btn btn-small" onClick={() => approve(u)}>Restore</button>))}
+          </ul>
+        </details>
+      )}
+    </>
+  )
+}
+
+const LocationMap = lazy(() => import('./LocationMap'))
+
 function LocationPanel({ me }) {
   const [config, setConfig] = useState(undefined)
+  const [pin, setPin] = useState(null)
   const [radius, setRadius] = useState(100)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
@@ -238,28 +365,40 @@ function LocationPanel({ me }) {
   useEffect(() => onSnapshot(doc(db, 'config', 'workshop'), (snap) => {
     const data = snap.exists() ? snap.data() : null
     setConfig(data)
-    if (data) setRadius(data.radius)
+    if (data) {
+      setPin({ lat: data.lat, lng: data.lng })
+      setRadius(data.radius)
+    }
   }), [])
 
-  async function save(useCurrentLocation) {
+  const r = Math.min(1000, Math.max(20, Math.round(Number(radius) || 100)))
+  const changed = pin && (!config || pin.lat !== config.lat || pin.lng !== config.lng || r !== config.radius)
+
+  async function useMyLocation() {
     setBusy(true)
-    setMessage(useCurrentLocation ? 'Getting your location…' : 'Saving…')
+    setMessage('Getting your location…')
     try {
-      let { lat, lng } = config || {}
-      if (useCurrentLocation) {
-        const pos = await getPosition()
-        if (pos.accuracy > 50 && !confirm(`GPS accuracy is only ±${Math.round(pos.accuracy)} m. Save anyway?`)) {
-          setMessage('')
-          return
-        }
-        ;({ lat, lng } = pos)
-      }
-      const r = Math.min(1000, Math.max(20, Math.round(Number(radius) || 100)))
+      const pos = await getPosition()
+      setPin({ lat: pos.lat, lng: pos.lng })
+      setMessage(pos.accuracy > 50
+        ? `Pin placed, but GPS is only accurate to ±${Math.round(pos.accuracy)} m. Drag it onto the workshop, then Save.`
+        : 'Pin placed at your location. Adjust it if needed, then Save.')
+    } catch (err) {
+      setMessage(err.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function save() {
+    setBusy(true)
+    setMessage('Saving…')
+    try {
       await setDoc(doc(db, 'config', 'workshop'), {
-        lat,
-        lng,
+        lat: pin.lat,
+        lng: pin.lng,
         radius: r,
-        mPerDegLng: metersPerDegLng(lat),
+        mPerDegLng: metersPerDegLng(pin.lat),
         updatedAt: serverTimestamp(),
         updatedByName: me.name,
       })
@@ -275,25 +414,27 @@ function LocationPanel({ me }) {
   return (
     <section className="card">
       <div className="card-title"><span>Workshop location</span></div>
-      {config ? (
-        <p className="muted small">
-          Set by {config.updatedByName} · {fmtDateTime(config.updatedAt)}<br />
-          <a href={`https://maps.google.com/?q=${config.lat},${config.lng}`} target="_blank" rel="noreferrer">View on map</a>
-        </p>
-      ) : (
-        <p className="muted small">Not set yet. Stand inside the workshop and tap the button below.</p>
-      )}
-      <label className="field">
-        <span>Check-in radius (metres)</span>
-        <input type="number" min={20} max={1000} value={radius} onChange={(e) => setRadius(e.target.value)} />
-      </label>
-      <div className="btn-row">
-        <button className="btn btn-primary" onClick={() => save(true)} disabled={busy}>📍 Use my current location</button>
-        {config && <button className="btn" onClick={() => save(false)} disabled={busy}>Save radius only</button>}
-      </div>
-      <p className="muted tiny">
-        Indoor GPS can be off by 20–50 m, so 75–150 m usually works well.
+      <p className="muted small">
+        {config
+          ? <>Set by {config.updatedByName} · {fmtDateTime(config.updatedAt)}</>
+          : 'Not set yet. Tap the map where the workshop is, or use your current location.'}
       </p>
+
+      <Suspense fallback={<div className="map map-loading">Loading map…</div>}>
+        <LocationMap pin={pin} radius={r} onPick={(p) => { setPin(p); setMessage('') }} />
+      </Suspense>
+      <p className="muted tiny">Tap the map or drag the pin. The circle is the check-in area.</p>
+
+      <label className="field">
+        <span>Check-in radius: {r} m</span>
+        <input type="range" min={20} max={500} step={5} value={Math.min(r, 500)} onChange={(e) => setRadius(e.target.value)} />
+      </label>
+
+      <div className="btn-row">
+        <button className="btn" onClick={useMyLocation} disabled={busy}>📍 Use my location</button>
+        <button className="btn btn-primary" onClick={save} disabled={busy || !changed}>Save location</button>
+      </div>
+      <p className="muted tiny">Indoor GPS can be off by 20–50 m, so 75–150 m usually works well.</p>
       {message && <p className="note">{message}</p>}
     </section>
   )
