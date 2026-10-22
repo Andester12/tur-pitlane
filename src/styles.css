@@ -783,3 +783,17 @@ table.bom .num { text-align: right; font-variant-numeric: tabular-nums; white-sp
   .ti-controls .btn-small { min-height: 40px; }
   .ti-note { min-height: 44px; }
 }
+
+/* recently completed (dashboard) */
+.completed { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.completed-item {
+  all: unset; box-sizing: border-box; width: 100%; cursor: pointer; display: flex; align-items: flex-start; gap: 10px;
+  padding: 10px 12px; border-radius: var(--radius-sm); border: 1px solid var(--line); background: rgba(0, 0, 0, .18);
+}
+.completed-item:hover { background: var(--glass-2); }
+.completed-tick { width: 22px; height: 22px; flex-shrink: 0; border-radius: 6px; display: grid; place-items: center; background: var(--green); color: #04140a; font-weight: 800; font-size: 12px; }
+.completed-main { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.completed-title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.completed-meta { font-size: 12px; color: var(--muted); }
+.completed-meta b { color: var(--green); font-weight: 600; }
+@media (max-width: 860px) { .completed { grid-template-columns: minmax(0, 1fr); } }

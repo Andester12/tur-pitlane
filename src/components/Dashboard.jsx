@@ -2,6 +2,7 @@ import { fmtDateTime } from '../lib/dates'
 import { roleLabel } from '../lib/roles'
 import { isMine, needsMyAck, useActiveTasks } from '../lib/tasks'
 import CarTracker from './CarTracker'
+import { openTask } from './Bell'
 import Icon from './Icon'
 import MarkPresent from './MarkPresent'
 import { newTask, openWorkshop } from './Layout'
@@ -67,7 +68,41 @@ export default function Dashboard({ me }) {
       <MarkPresent me={me} />
       <TasksGlimpse tasks={mine} loading={!tasks} error={error} me={me} />
       <WorkshopLogCard onOpen={openWorkshop} />
+      <RecentlyCompleted tasks={list} />
     </div>
+  )
+}
+
+// Who finished what in the last 7 days, newest first. Tapping one opens it in Task Manager.
+function RecentlyCompleted({ tasks }) {
+  const done = tasks.filter((t) => t.done)
+    .sort((a, b) => (b.doneAt?.toMillis?.() ?? 0) - (a.doneAt?.toMillis?.() ?? 0))
+  const shown = done.slice(0, 8)
+  return (
+    <section className="card span-all">
+      <div className="card-title">
+        <span>Recently completed <span className="muted small">· last 7 days</span></span>
+        <span className="muted small">{done.length} done</span>
+      </div>
+      {shown.length === 0 ? <p className="muted small">Nothing completed yet this week.</p> : (
+        <ul className="completed">
+          {shown.map((t) => (
+            <li key={t.id}>
+              <button className="completed-item" onClick={() => openTask(t.id)}>
+                <span className="completed-tick">✓</span>
+                <span className="completed-main">
+                  <span className="completed-title">{t.title}</span>
+                  <span className="completed-meta">
+                    <b>{t.doneByName}</b> · {fmtDateTime(t.doneAt)} · {t.domains.join(', ')}
+                  </span>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {done.length > shown.length && <a className="link-btn" href="#/tasks">+{done.length - shown.length} more in Task Manager</a>}
+    </section>
   )
 }
 
