@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { collection, doc, onSnapshot, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore'
 import { db } from '../firebase'
-import { TI_ITEM_COUNT, TI_SECTIONS } from '../data/tiChecklist'
+import { TI_ITEM_COUNT, TI_SECTIONS, TI_TITLE } from '../data/tiChecklist'
 import { fmtDateTime } from '../lib/dates'
 import Icon from './Icon'
 
@@ -22,7 +22,7 @@ function useTiResults() {
   return [results, error]
 }
 
-// SUPRA SAEINDIA 2026 TI handbook (ICV) as an accordion. Anyone can mark items;
+// Formula Imperial TI sheet as an accordion. Anyone can mark items;
 // admin-level roles (Admin, Captain, Lead) can lock them.
 export default function TiChecklist({ me }) {
   const [results, error] = useTiResults()
@@ -72,7 +72,7 @@ export default function TiChecklist({ me }) {
       <section className="card ti-summary">
         <div className="ti-progress">
           <div>
-            <div className="eyebrow">SUPRA SAEINDIA 2026 · ICV</div>
+            <div className="eyebrow">{TI_TITLE}</div>
             <div className="tracker-pct">{pct}%</div>
             <div className="muted small">{totals.pass} of {TI_ITEM_COUNT} checks passed · {totals.locked} locked</div>
           </div>

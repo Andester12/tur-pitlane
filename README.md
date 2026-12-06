@@ -1,7 +1,7 @@
 # TUR Pitlane
 
 Team app for TUR: workshop OPEN/CLOSED status, task manager with a build tracker, location-based attendance,
-targeted notifications, BOM & procurement, vendor contacts and the SUPRA SAEINDIA 2026 TI checklist.
+targeted notifications, BOM & procurement, vendor contacts and the Formula Imperial TI checklist.
 It's a PWA (installable web app) for Android and iPhone, and it runs entirely on free plans.
 
 | Part | Service |
@@ -100,7 +100,7 @@ Every push is also written to `feed`, which the 🔔 bell shows (last 30 days). 
 
 ## TI checklist
 
-`src/data/tiChecklist.js` holds the SUPRA SAEINDIA 2026 ICV handbook, condensed ([EV ONLY] items left out).
+`src/data/tiChecklist.js` holds the Formula Imperial technical inspection sheet (items #1–#85), condensed.
 Results live in Firestore `ti/{itemId}`, so don't renumber existing items when editing the list.
 
 ## Updating later
