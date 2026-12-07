@@ -17,3 +17,10 @@ worker/.dev.vars
 *service-account*.json
 *-key.json
 *.pem
+
+# generated from firestore.rules.template (contains the owner email)
+firestore.rules
+# team-specific TI checklist (see src/data/tiChecklist.example.js)
+src/data/tiChecklist.local.js
+# local Claude tooling
+.claude/

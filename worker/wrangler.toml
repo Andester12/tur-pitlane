@@ -9,8 +9,7 @@ compatibility_date = "2026-10-01"
 PROJECT_ID = "tur-pitlane"
 ALLOWED_ORIGINS = "https://tur-pitlane.web.app,https://tur-pitlane.firebaseapp.com,http://localhost:5173"
 APP_URL = "https://tur-pitlane.web.app/"
-OWNER_EMAIL = "owner@example.com"
-# SHEET_ID is a secret: npx wrangler secret put SHEET_ID
+# Secrets (not stored here): SERVICE_ACCOUNT, OWNER_EMAIL and SHEET_ID — set each with `npx wrangler secret put <NAME>`
 
 # Daily at 03:00 UTC: trim workshop log (> 30 days) + attendance sheet re-sync.
 [triggers]

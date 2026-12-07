@@ -12,7 +12,7 @@
 //  PROJECT_ID        Firebase project id
 //  ALLOWED_ORIGINS   comma-separated origins allowed to call this worker
 //  APP_URL           link opened when a notification is tapped
-//  OWNER_EMAIL       the app owner (always an admin)
+//  OWNER_EMAIL       the app owner, always an admin (secret)
 //  SHEET_ID          Google Sheet id for attendance (secret); the sheet is shared with the service account
 
 // FCM topics: "workshop" (everyone), "domain-<Domain>", "user-<uid>".

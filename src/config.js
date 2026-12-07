@@ -15,8 +15,8 @@ export const VAPID_KEY =
 // Cloudflare Worker that sends notifications. Set in .env.local after deploying the worker.
 export const WORKER_URL = (import.meta.env.VITE_WORKER_URL || '').replace(/\/$/, '')
 
-// Must match ownerEmail() in firestore.rules.
-export const OWNER_EMAIL = 'owner@example.com'
+// The owner account (always admin). Set VITE_OWNER_EMAIL in .env.local; it also fills in firestore.rules.
+export const OWNER_EMAIL = (import.meta.env.VITE_OWNER_EMAIL || '').trim()
 
 export const DOMAINS = ['Powertrain', 'Suspension', 'Steering', 'Frames', 'Brakes']
 

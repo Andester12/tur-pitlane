@@ -8,7 +8,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "icons": "node scripts/make-icons.mjs",
-    "deploy": "vite build && firebase deploy --only hosting,firestore"
+    "deploy": "npm run rules && vite build && firebase deploy --only hosting,firestore",
+    "rules": "node scripts/build-rules.mjs"
   },
   "dependencies": {
     "firebase": "^13.0.0",
@@ -21,5 +22,6 @@
     "firebase-tools": "^15.34.0",
     "sharp": "^0.35.5",
     "vite": "^8.3.4"
-  }
+  },
+  "license": "MIT"
 }

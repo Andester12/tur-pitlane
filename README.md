@@ -1,107 +1,94 @@
 # TUR Pitlane
 
-Team app for TUR: workshop OPEN/CLOSED status, task manager with a build tracker, location-based attendance,
-targeted notifications, BOM & procurement, vendor contacts and the Formula Imperial TI checklist.
-It's a PWA (installable web app) for Android and iPhone, and it runs entirely on free plans.
+A team app for Formula Student workshops, built for **Team TUR**. It's an installable web app (PWA) for Android, iPhone and laptops, and it runs entirely on free plans.
+
+- **Workshop status:** anyone can unlock or lock the workshop; everyone is notified and every change is logged.
+- **Attendance:** one-tap "Mark Present" with a location check (verified again by the server rules), synced to a Google Sheet.
+- **Task Manager:** multi-domain / interdomain tasks with acknowledgements, assignees, priority (incl. Safety Critical), dependencies, swipe to complete or flag for review.
+- **Build tracker:** a car that fills up as tasks are completed, with progress rings per domain.
+- **Targeted notifications** plus an in-app 🔔 feed.
+- **BOM & procurement**, **vendor contacts**, a **technical-inspection checklist** and a one-tap **WhatsApp daily report**.
+- **Roles:** Owner, Admin, Team Captain, Domain Lead and Member, enforced by Firestore security rules.
 
 | Part | Service |
 |---|---|
 | App hosting, Google sign-in, database | Firebase (Spark free plan) |
-| Push notifications, daily cleanup | Cloudflare Worker (free plan), in `worker/` |
+| Push notifications, daily cleanup, Sheet sync | Cloudflare Worker (free plan), in `worker/` |
 
 ## Project layout
 
 ```
-src/                 React app
-  components/        Home (Workshop, MarkPresent, Checklist), Admin, Profile, SignIn, Onboarding
-  lib/               notifications, location and date helpers
-  config.js          Firebase config, owner email, domains
-public/              manifest, service worker (sw.js), icons
-firestore.rules      security rules: who can do what (the real enforcement)
-worker/              Cloudflare Worker: notifications and cleanup
+src/                       React app (Vite)
+  components/              pages and UI
+  lib/                     tasks, notifications, roles, location, dates
+  data/                    TI checklist (example committed, your own kept local)
+  config.js                Firebase web config, domains
+public/                    manifest, service worker (sw.js), icons
+firestore.rules.template   security rules (the real enforcement); `npm run rules` fills in the owner
+worker/                    Cloudflare Worker: notifications, cleanup, attendance Sheet sync
 ```
 
-## Secrets: what is and isn't in this repo
+## What is and isn't in this repo
 
 | Item | In the repo? | Where it lives |
 |---|---|---|
-| Firebase web config (`src/config.js`), Web Push public key | Yes. These are public by design; the security rules protect the data. | `src/config.js` |
-| Worker URL | No. `.env.local` is git-ignored; copy `.env.example` to `.env.local`. | `.env.local` on your laptop |
-| **Firebase service-account key** (`*.json`) | **Never.** | Offline copy in `Documents\secrets`, live copy as the Cloudflare secret `SERVICE_ACCOUNT` |
-| Firebase / Cloudflare logins | No | Your own accounts (`npx firebase login`, `npx wrangler login`) |
+| Firebase web config, Web Push public key (`src/config.js`) | Yes. Public by design; the security rules protect the data. | `src/config.js` |
+| Owner email, Worker URL | No | `.env.local` (git-ignored; copy `.env.example`) |
+| `firestore.rules` | No (generated) | Built from `firestore.rules.template` by `npm run rules` |
+| Your team's TI checklist | No | `src/data/tiChecklist.local.js` (git-ignored) |
+| Firebase service-account key, Sheet ID, owner email (Worker) | **Never** | Cloudflare Worker secrets (`wrangler secret put`) |
 
-If the service-account key ever leaks: in **Firebase console → Project settings → Service accounts**, open **Manage service account permissions**, delete the old key and create a new one. Then upload the new key with `wrangler secret put SERVICE_ACCOUNT` (see step 3 below).
+If the service-account key ever leaks: in **Firebase console → Project settings → Service accounts**, open
+**Manage service account permissions**, delete the old key and create a new one, then upload it again with
+`npx wrangler secret put SERVICE_ACCOUNT`.
 
-### Setting up on a new laptop
+## Using it for your own team
+
+1. Create a Firebase project (Spark plan): enable **Authentication → Google**, create a **Firestore** database, register a
+   **Web app**, and generate a **Web Push certificate** under Cloud Messaging.
+2. Put your Firebase web config and Web Push key in `src/config.js`, your project id in `.firebaserc`, and your
+   domains in `src/config.js` and `firestore.rules.template`.
+3. In `worker/wrangler.toml`, set `PROJECT_ID`, `ALLOWED_ORIGINS` and `APP_URL` for your project.
+4. Copy `.env.example` to `.env.local` and set `VITE_OWNER_EMAIL` (your Google account; it becomes the owner).
+5. Optional: copy `src/data/tiChecklist.example.js` to `src/data/tiChecklist.local.js` and fill in your event's checks.
+
+## Setup and deploy
+
 ```
-git clone <repo-url>
-cd tur-pitlane
 npm install
-copy .env.example .env.local     # then fill in the Worker URL
 npx firebase login
 npx wrangler login
 ```
 
-## First-time deploy
-
-Run these from this folder in a terminal.
-
-1. **Log in to Firebase** (opens a browser):
-   ```
-   npx firebase login
-   ```
-2. **Deploy the Worker** (prints its URL, `https://tur-pitlane-worker.<subdomain>.workers.dev`):
+1. **Deploy the Worker** (prints its URL, e.g. `https://<name>.<subdomain>.workers.dev`):
    ```
    cd worker
    npx wrangler deploy
    ```
-3. **Give the Worker the private key.** It goes straight to Cloudflare and is never stored in this folder:
+2. **Give the Worker its secrets.** The key goes straight to Cloudflare and is never stored in this folder:
    ```
-   Get-Content "$HOME\Documents\secrets\<your-key-file>.json" -Raw | npx wrangler secret put SERVICE_ACCOUNT
+   Get-Content "<path-to-your-service-account-key>.json" -Raw | npx wrangler secret put SERVICE_ACCOUNT
+   npx wrangler secret put OWNER_EMAIL
    cd ..
    ```
-4. Put the Worker URL from step 2 in `.env.local`:
-   ```
-   VITE_WORKER_URL=https://tur-pitlane-worker.<subdomain>.workers.dev
-   ```
-5. **Deploy the app and security rules:**
+3. Put the Worker URL from step 1 in `.env.local` as `VITE_WORKER_URL`.
+4. **Deploy the app and security rules:**
    ```
    npm run deploy
    ```
-   The app is then live at **https://tur-pitlane.web.app**.
-6. **Let Google sign-in work on iPhone.** In Google Cloud Console, open **APIs & Services → Credentials → Web client (auto created by Google Service)**. Under **Authorized redirect URIs**, add `https://tur-pitlane.web.app/__/auth/handler`, then Save.
-7. **Set up the app:**
-   - Open the app and sign in with `owner@example.com`. That account becomes the owner/admin.
-   - Go to **Admin → Workshop location**, stand inside the workshop and tap **Use my current location**.
-   - Go to **Profile** and tap **Turn on notifications**.
-8. Share `https://tur-pitlane.web.app` with the team.
+5. **Let Google sign-in work on iPhone.** In Google Cloud Console → **APIs & Services → Credentials → Web client
+   (auto created by Google Service)**, add `https://<your-project>.web.app/__/auth/handler` to **Authorized redirect URIs**.
+6. **First run:** sign in with the owner account, then **Admin → Workshop location** (drop the pin) and **Profile → Turn on notifications**.
 
-## Attendance Google Sheet
+### Attendance Google Sheet (optional)
 
 The Worker writes attendance into a Google Sheet: one tab per month, a row per member and a column per workshop day.
-It updates on every check-in or admin edit, plus once a day. Admins can also use **Admin → Attendance sheet → Sync now**.
+It updates on every check-in or admin edit, plus once a day.
 
-One-time setup:
-1. Create a Google Sheet. Its ID is the part of the URL between `/d/` and `/edit`.
-2. Share it with the service account email (Firebase console → Project settings → Service accounts,
-   e.g. `firebase-adminsdk-xxxxx@tur-pitlane.iam.gserviceaccount.com`) as **Editor**.
-3. Enable the Google Sheets API: https://console.cloud.google.com/apis/library/sheets.googleapis.com?project=tur-pitlane
-4. In `worker/`, run `npx wrangler secret put SHEET_ID` (paste the ID), then `npx wrangler deploy`.
-
-## Notifications
-
-Devices register with the Worker, which subscribes them to FCM topics `workshop` (everyone), `domain-<Domain>`
-and `user-<uid>`, and records them in the `devices` collection (Worker-only). Pushes:
-- Workshop open/closed → everyone
-- Interdomain, High or Safety Critical tasks → the tagged domains
-- Assigned tasks → the assignees
-
-Every push is also written to `feed`, which the 🔔 bell shows (last 30 days). Removing a member unsubscribes their devices.
-
-## TI checklist
-
-`src/data/tiChecklist.js` holds the Formula Imperial technical inspection sheet (items #1–#85), condensed.
-Results live in Firestore `ti/{itemId}`, so don't renumber existing items when editing the list.
+1. Create a Google Sheet; its ID is the part of the URL between `/d/` and `/edit`.
+2. Share it as **Editor** with your service-account email (Firebase console → Project settings → Service accounts).
+3. Enable the **Google Sheets API** for your Google Cloud project.
+4. In `worker/`, run `npx wrangler secret put SHEET_ID` (paste the ID).
 
 ## Updating later
 
@@ -109,10 +96,24 @@ Results live in Firestore `ti/{itemId}`, so don't renumber existing items when e
 - Worker changes: `cd worker`, then `npx wrangler deploy`
 - Local development: `npm run dev`, then open http://localhost:5173
 
-## Rules at a glance
+## How it works
 
-- Only the owner starts as admin. Admins can make other members admins or remove their admin rights. The owner can't be demoted.
-- Anyone can open or close the workshop. Every change is logged, and the log keeps 30 days.
-- Anyone can add or complete tasks; the creator or an admin-level role can edit them. Only admin-level roles can delete unfinished tasks. Completed tasks leave the list after 7 days but are kept for the build tracker.
-- Tasks can have several domains (2+ = Interdomain, which members of those domains acknowledge), assignees, a priority and up to 5 dependencies that must be done first.
-- Attendance is once per day, and only within the radius set by an admin. The distance is checked again by the server rules. Only admins see attendance and can mark people present or absent.
+**Notifications.** Devices register with the Worker, which subscribes them to FCM topics `workshop` (everyone),
+`domain-<Domain>` and `user-<uid>`, and records them in the Worker-only `devices` collection.
+Workshop changes go to everyone; Interdomain, High and Safety Critical tasks to the tagged domains; assigned tasks to the assignees.
+Every push is also written to `feed`, which the 🔔 bell shows (last 30 days). Removing a member unsubscribes their devices.
+
+**TI checklist.** Results live in Firestore `ti/{itemId}`, so don't renumber items once your team starts marking them.
+Any checklist derived from an official inspection sheet is a convenience copy; the official sheet is the source of truth.
+
+**Rules at a glance**
+- Only the owner starts as admin. Every role except Member has admin powers; the owner can't be demoted or removed.
+- Removed members can't rejoin until an admin approves their request.
+- Anyone can open or close the workshop; every change is logged (kept 30 days).
+- Anyone can add, complete or flag tasks; the creator or an admin-level role can edit them; only admin-level roles can delete unfinished tasks.
+  Completed tasks leave the list after 7 days but are kept for the build tracker.
+- Attendance is once per day and only within the radius an admin sets; only admin-level roles see team attendance.
+
+## License
+
+[MIT](LICENSE)

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { collection, doc, onSnapshot, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore'
 import { db } from '../firebase'
-import { TI_ITEM_COUNT, TI_SECTIONS, TI_TITLE } from '../data/tiChecklist'
+import { TI_ITEM_COUNT, TI_SECTIONS, TI_TITLE } from '@ti-checklist'
 import { fmtDateTime } from '../lib/dates'
 import Icon from './Icon'
 
